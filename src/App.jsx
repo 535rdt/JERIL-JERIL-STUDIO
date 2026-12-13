@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Download,
+  Eye,
   FileDown,
   Grid,
   ImagePlus,
@@ -13,6 +14,7 @@ import {
   Lock,
   Move,
   Package,
+  PenLine,
   Plus,
   Printer,
   QrCode,
@@ -21,6 +23,7 @@ import {
   Ruler,
   Save,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Unlock,
@@ -43,6 +46,7 @@ import MfgDateField from './components/MfgDateField';
 import { exportProductCardPng } from './canvasExport';
 import { exportCatalogAllPdf, exportSingleCardPdf } from './utils/pdfExport';
 import { filterCatalogItems } from './utils/catalogFilter';
+import { saveBlobFile, triggerPrint } from './utils/androidBridge';
 import { DEFAULT_PRINT_SHEET_SETTINGS, SHEET_HEIGHT_IN, SHEET_WIDTH_IN } from './sheetPacker';
 import { getAllTemplates, getTemplateById } from './templates/registry';
 import {
@@ -157,6 +161,7 @@ export default function App() {
   const [exportingPdf, setExportingPdf] = useState(false);
   const [printAllMode, setPrintAllMode] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState('');
+  const [mobileTab, setMobileTab] = useState('preview'); // 'preview' | 'details' | 'design' | 'catalog'
   const [toast, setToast] = useState('');
   const fileInputRef = useRef(null);
   const secondaryFileRef = useRef(null);
@@ -506,14 +511,8 @@ export default function App() {
     try {
       const { blob } = await exportProductCardPng(targetProduct, design);
       if (!blob) throw new Error('Could not generate image');
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${safeFileName(targetProduct.article)}-${design.width}x${design.height}${design.unit}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const fileName = `${safeFileName(targetProduct.article)}-${design.width}x${design.height}${design.unit}.png`;
+      await saveBlobFile(blob, fileName, 'image/png');
       showToast('Downloaded high-res PNG');
     } catch (err) {
       console.error(err);
@@ -526,7 +525,7 @@ export default function App() {
   const handlePrint = (all = false) => {
     setPrintAllMode(all);
     setTimeout(() => {
-      window.print();
+      triggerPrint();
     }, 80);
   };
 
@@ -608,8 +607,8 @@ export default function App() {
         <div className="topbar-actions">
           {mode === 'single' ? (
             <>
-              <button type="button" className="btn" onClick={handleNewProduct}>
-                <Plus size={15} /> New Product
+              <button type="button" className="btn mobile-keep-topbar" onClick={handleNewProduct}>
+                <Plus size={15} /> <span>New Product</span>
               </button>
               <button type="button" className="btn btn-soft" onClick={() => handleSaveToCatalog(false)}>
                 <Save size={15} /> {activeCatalogId ? 'Update Saved' : 'Save to Catalog'}
@@ -645,7 +644,7 @@ export default function App() {
               type="button"
               className="btn btn-primary"
               disabled={totalSheetCopies === 0}
-              onClick={() => window.print()}
+              onClick={() => triggerPrint()}
             >
               <Printer size={15} /> Print 11.5×17.5 Sheet
             </button>
@@ -663,7 +662,7 @@ export default function App() {
           currentDesign={design}
           currentProduct={product}
           catalog={catalog}
-          onPrintSheet={() => window.print()}
+          onPrintSheet={() => triggerPrint()}
           onOrientationResolved={setResolvedSheetOrientation}
           showToast={showToast}
         />
@@ -674,7 +673,7 @@ export default function App() {
         {/* Left Column: Template Switcher + Product Inputs + Custom Size Controls */}
         <section className="controls-column">
           {/* 0. Extensible Design Template Selector */}
-          <div className="panel">
+          <div className={`panel mobile-panel ${mobileTab === 'design' ? 'mobile-active' : ''}`}>
             <div className="panel-header">
               <h2 className="panel-title">
                 <LayoutTemplate size={16} color="#2563EB" /> Label / Card Design
@@ -773,7 +772,7 @@ export default function App() {
           </div>
 
           {/* 1. Product Photo & Details */}
-          <div className="panel">
+          <div className={`panel mobile-panel ${mobileTab === 'details' ? 'mobile-active' : ''}`}>
             <div className="panel-header">
               <h2 className="panel-title">
                 <ImagePlus size={16} color="#2563EB" /> Product Details
@@ -1158,7 +1157,7 @@ export default function App() {
           </div>
 
           {/* 2. Custom Product Sizes */}
-          <div className="panel">
+          <div className={`panel mobile-panel ${mobileTab === 'details' ? 'mobile-active' : ''}`}>
             <div className="panel-header">
               <h2 className="panel-title">
                 <Sparkles size={16} color="#2563EB" /> Product Sizes (Custom)
@@ -1258,7 +1257,7 @@ export default function App() {
           </div>
 
           {/* 3. Custom Output / Card / Label Size & Layout */}
-          <div className="panel">
+          <div className={`panel mobile-panel ${mobileTab === 'design' ? 'mobile-active' : ''}`}>
             <div className="panel-header">
               <h2 className="panel-title">
                 <Ruler size={16} color="#2563EB" /> Custom Card / Label Size
@@ -1643,7 +1642,7 @@ export default function App() {
 
         {/* Right Column: Live Preview & Saved Catalog */}
         <section className="stage-column">
-          <div className="stage-panel">
+          <div className={`stage-panel mobile-panel ${mobileTab === 'preview' ? 'mobile-active' : ''}`}>
             <div className="stage-toolbar">
               <div className="dim-badge">
                 <Ruler size={14} color="#2563EB" />
@@ -1775,10 +1774,50 @@ export default function App() {
                 }
               />
             </div>
+
+            <div className="mobile-quick-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setMobileTab('details')}
+              >
+                <PenLine size={13} /> Edit Details
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                onClick={() => handleSaveToCatalog(false)}
+              >
+                <Save size={13} /> {activeCatalogId ? 'Update' : 'Save'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                disabled={exportingPdf}
+                onClick={() => handleSaveSinglePdf(product)}
+              >
+                <FileDown size={13} /> PDF
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={exporting}
+                onClick={() => handleDownloadPng(product)}
+              >
+                <Download size={13} /> PNG
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => handlePrint(false)}
+              >
+                <Printer size={13} /> Print
+              </button>
+            </div>
           </div>
 
           {/* Saved Product Catalog */}
-          <div className="stage-panel">
+          <div className={`stage-panel mobile-panel ${mobileTab === 'catalog' ? 'mobile-active' : ''}`}>
             <div className="panel-header">
               <h2 className="panel-title">
                 <Layers size={16} color="#2563EB" /> Saved Catalog ({catalog.length})
@@ -1948,6 +1987,42 @@ export default function App() {
           </div>
         </section>
       </main>
+
+      {/* Mobile / APK Bottom Navigation Bar */}
+      <nav className="mobile-bottom-nav no-print" aria-label="Mobile Navigation">
+        <button
+          type="button"
+          className={`mobile-nav-btn ${mobileTab === 'preview' ? 'active' : ''}`}
+          onClick={() => setMobileTab('preview')}
+        >
+          <Eye size={18} />
+          <span>Preview</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${mobileTab === 'details' ? 'active' : ''}`}
+          onClick={() => setMobileTab('details')}
+        >
+          <PenLine size={18} />
+          <span>Details</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${mobileTab === 'design' ? 'active' : ''}`}
+          onClick={() => setMobileTab('design')}
+        >
+          <SlidersHorizontal size={18} />
+          <span>Design</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${mobileTab === 'catalog' ? 'active' : ''}`}
+          onClick={() => setMobileTab('catalog')}
+        >
+          <Layers size={18} />
+          <span>Catalog{catalog.length > 0 ? ` (${catalog.length})` : ''}</span>
+        </button>
+      </nav>
 
       {/* Print-only output sheet */}
       <div className="print-only-sheet">

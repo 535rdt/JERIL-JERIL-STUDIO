@@ -234,19 +234,21 @@ export function BoxLabelInner({
             </div>
             <div
               onPointerDown={(e) => startPointerAction(e, key, 'resize')}
+              className="label-resize-handle"
               title="Drag to resize"
               style={{
                 position: 'absolute',
-                right: '-5px',
-                bottom: '-5px',
-                width: '10px',
-                height: '10px',
+                right: '-6px',
+                bottom: '-6px',
+                width: '12px',
+                height: '12px',
                 background: '#2563EB',
                 border: '1.5px solid #FFFFFF',
-                borderRadius: '2px',
+                borderRadius: '3px',
                 cursor: 'nwse-resize',
                 boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
                 zIndex: 40,
+                touchAction: 'none',
               }}
             />
           </>

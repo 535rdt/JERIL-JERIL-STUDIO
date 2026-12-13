@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { CARD_THEMES, toLogicalPixels } from '../constants';
 import { BoxLabelInner, MinimalTagInner } from './BoxLabelPreview';
 
@@ -27,14 +27,30 @@ export default function ProductCardPreview({
   onSelectPart,
   onChangeBoxLayout,
 }) {
+  const [viewportW, setViewportW] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024
+  );
+
+  useEffect(() => {
+    if (printMode || typeof window === 'undefined') return undefined;
+    const onResize = () => setViewportW(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [printMode]);
+
   const theme = CARD_THEMES[design.theme] || CARD_THEMES.light;
   const logicalW = toLogicalPixels(design.width, design.unit);
   const logicalH = toLogicalPixels(design.height, design.unit);
 
+  const effectiveMaxW =
+    viewportW <= 768 ? Math.max(200, Math.min(maxPreviewWidth, viewportW - 96)) : maxPreviewWidth;
+  const effectiveMaxH =
+    viewportW <= 768 ? Math.max(220, Math.min(maxPreviewHeight, 440)) : maxPreviewHeight;
+
   const maxScaleCap = design.templateId === 'box-label' ? 1.0 : 1.35;
   const previewScale = printMode
     ? 1
-    : Math.min(maxPreviewWidth / logicalW, maxPreviewHeight / logicalH, maxScaleCap);
+    : Math.min(effectiveMaxW / logicalW, effectiveMaxH / logicalH, maxScaleCap);
 
   const minSide = Math.min(logicalW, logicalH);
   const fScale = (minSide / 420) * (design.fontScale / 100);

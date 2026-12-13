@@ -1,0 +1,57 @@
+{
+  "name": "jeril-jeril-studio-desktop",
+  "productName": "JERIL&JERIL STUDIO",
+  "version": "1.0.0",
+  "description": "JERIL&JERIL STUDIO - Product cards, custom box labels & 11.5x17.5 print sheets",
+  "author": "JERIL&JERIL STUDIO",
+  "license": "UNLICENSED",
+  "main": "main.cjs",
+  "scripts": {
+    "dist": "electron-builder --win"
+  },
+  "build": {
+    "appId": "com.jeriljeril.studio",
+    "productName": "JERIL&JERIL STUDIO",
+    "directories": {
+      "output": "../release"
+    },
+    "files": [
+      "main.cjs",
+      "build/**/*",
+      {
+        "from": "../dist",
+        "to": "dist",
+        "filter": ["**/*"]
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "JERIL&JERIL STUDIO",
+      "artifactName": "JERIL-JERIL-STUDIO-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "JERIL-JERIL-STUDIO-Portable-${version}.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  }
+}

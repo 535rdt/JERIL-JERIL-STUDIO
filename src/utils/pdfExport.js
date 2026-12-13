@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { exportProductCardPng } from '../canvasExport';
 import { exportAllPrintSheetPagesPng, toInches } from '../sheetPacker';
+import { saveBlobFile } from './androidBridge';
 
 function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
@@ -36,7 +37,8 @@ export async function exportSingleCardPdf(product, design) {
 
   pdf.addImage(dataUrl, 'PNG', 0, 0, wIn, hIn, undefined, 'FAST');
   const fileName = `${safeFileName(product.article)}-${design.width}x${design.height}${design.unit}.pdf`;
-  pdf.save(fileName);
+  const pdfBlob = pdf.output('blob');
+  await saveBlobFile(pdfBlob, fileName, 'application/pdf');
   return fileName;
 }
 
@@ -67,7 +69,8 @@ export async function exportCatalogAllPdf(catalogItems, design) {
   }
 
   const fileName = `catalog-labels-${design.width}x${design.height}${design.unit}.pdf`;
-  pdf.save(fileName);
+  const pdfBlob = pdf.output('blob');
+  await saveBlobFile(pdfBlob, fileName, 'application/pdf');
   return fileName;
 }
 
@@ -101,6 +104,7 @@ export async function exportPrintSheetPdf(packResult, settings) {
     renderedPages.length > 1
       ? `print-sheets-${renderedPages.length}pages-11.5x17.5in.pdf`
       : `print-sheet-11.5x17.5in-${first.orientation}.pdf`;
-  pdf.save(fileName);
+  const pdfBlob = pdf.output('blob');
+  await saveBlobFile(pdfBlob, fileName, 'application/pdf');
   return fileName;
 }

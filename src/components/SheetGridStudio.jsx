@@ -24,6 +24,7 @@ import {
   packCommittedBatches,
 } from '../sheetPacker';
 import { exportPrintSheetPdf } from '../utils/pdfExport';
+import { saveBlobFile } from '../utils/androidBridge';
 import { BoxLabelInner } from './BoxLabelPreview';
 import ProductCardPreview from './ProductCardPreview';
 import MfgDateField from './MfgDateField';
@@ -181,7 +182,18 @@ export default function SheetGridStudio({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
   const [selectedCatalogId, setSelectedCatalogId] = useState('');
+  const [mobileSheetTab, setMobileSheetTab] = useState('add'); // 'add' | 'queue' | 'sheets'
+  const [viewportW, setViewportW] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024
+  );
   const photoInputRef = useRef(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => setViewportW(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const handleSelectCatalogItem = (item) => {
     if (!item) {
@@ -217,6 +229,9 @@ export default function SheetGridStudio({
     });
     const totalAddedCopies = newBatches.reduce((sum, b) => sum + b.copies, 0);
     setBatches((prev) => [...prev, ...newBatches]);
+    if (viewportW <= 768) {
+      setMobileSheetTab('sheets');
+    }
     showToast(
       `Added ${newBatches.length} catalog ${newBatches.length === 1 ? 'item' : 'items'} (${totalAddedCopies} ${totalAddedCopies === 1 ? 'copy' : 'copies'}) to sheets`
     );
@@ -285,6 +300,9 @@ export default function SheetGridStudio({
       },
     };
     setBatches((prev) => [...prev, newBatch]);
+    if (viewportW <= 768) {
+      setMobileSheetTab('sheets');
+    }
     showToast(`Added ${count} ${count === 1 ? 'copy' : 'copies'} to 11.5×17.5" sheets`);
   };
 
@@ -315,17 +333,11 @@ export default function SheetGridStudio({
       }
       for (let i = 0; i < renderedPages.length; i++) {
         const pg = renderedPages[i];
-        const url = URL.createObjectURL(pg.blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download =
+        const fileName =
           renderedPages.length === 1
             ? `print-sheet-11.5x17.5in-${pg.orientation}.png`
             : `print-sheet-11.5x17.5in-sheet-${i + 1}-of-${renderedPages.length}.png`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
+        await saveBlobFile(pg.blob, fileName, 'image/png');
       }
       showToast(
         renderedPages.length === 1
@@ -366,7 +378,9 @@ export default function SheetGridStudio({
   const getPagePreviewMetrics = (orientation) => {
     const wIn = orientation === 'landscape' ? SHEET_HEIGHT_IN : SHEET_WIDTH_IN;
     const hIn = orientation === 'landscape' ? SHEET_WIDTH_IN : SHEET_HEIGHT_IN;
-    const scalePxPerIn = Math.min(680 / wIn, 700 / hIn);
+    const maxStageW = viewportW <= 768 ? Math.max(240, Math.min(680, viewportW - 56)) : 680;
+    const maxStageH = viewportW <= 768 ? 460 : 700;
+    const scalePxPerIn = Math.min(maxStageW / wIn, maxStageH / hIn);
     return {
       wIn,
       hIn,
@@ -390,7 +404,7 @@ export default function SheetGridStudio({
         {/* Left Column: Add Item + Sheet Queue + Sheet Settings */}
         <section className="controls-column">
           {/* 1. Select Saved Design & Product Entry */}
-          <div className="panel">
+          <div className={`panel mobile-panel ${mobileSheetTab === 'add' ? 'mobile-active' : ''}`}>
             <div className="panel-header">
               <h2 className="panel-title">
                 <Plus size={16} color="#2563EB" /> Add Design to 11.5×17.5&quot; Sheet
@@ -660,7 +674,7 @@ export default function SheetGridStudio({
           </div>
 
           {/* 2. Items Placed on Sheet */}
-          <div className="panel">
+          <div className={`panel mobile-panel ${mobileSheetTab === 'queue' ? 'mobile-active' : ''}`}>
             <div className="panel-header">
               <h2 className="panel-title">
                 <Layers size={16} color="#2563EB" /> Sheet Items ({totalPlaced} labels)
@@ -760,7 +774,7 @@ export default function SheetGridStudio({
           </div>
 
           {/* 3. 11.5 x 17.5 in Page Settings */}
-          <div className="panel">
+          <div className={`panel mobile-panel ${mobileSheetTab === 'queue' ? 'mobile-active' : ''}`}>
             <div className="panel-header">
               <h2 className="panel-title">
                 <FileSpreadsheet size={16} color="#2563EB" /> 11.5 × 17.5 in Sheet Setup
@@ -860,7 +874,7 @@ export default function SheetGridStudio({
 
         {/* Right Stage: Live 11.5 x 17.5 in Print Sheet Preview */}
         <section className="stage-column">
-          <div className="stage-panel">
+          <div className={`stage-panel mobile-panel ${mobileSheetTab === 'sheets' ? 'mobile-active' : ''}`}>
             <div className="stage-toolbar">
               <div className="dim-badge">
                 <Maximize2 size={14} color="#2563EB" />
@@ -1079,6 +1093,34 @@ export default function SheetGridStudio({
           </div>
         </section>
       </main>
+
+      {/* Mobile / APK Bottom Navigation Bar for Sheet Mode */}
+      <nav className="mobile-bottom-nav no-print" aria-label="Sheet Mobile Navigation">
+        <button
+          type="button"
+          className={`mobile-nav-btn ${mobileSheetTab === 'add' ? 'active' : ''}`}
+          onClick={() => setMobileSheetTab('add')}
+        >
+          <Plus size={18} />
+          <span>Add Item</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${mobileSheetTab === 'queue' ? 'active' : ''}`}
+          onClick={() => setMobileSheetTab('queue')}
+        >
+          <Layers size={18} />
+          <span>Queue{batches.length > 0 ? ` (${batches.length})` : ''}</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${mobileSheetTab === 'sheets' ? 'active' : ''}`}
+          onClick={() => setMobileSheetTab('sheets')}
+        >
+          <Grid size={18} />
+          <span>Sheets ({visibleSheetCount})</span>
+        </button>
+      </nav>
 
       {/* Catalog Multi-Select Popup Modal */}
       <CatalogPickerModal
