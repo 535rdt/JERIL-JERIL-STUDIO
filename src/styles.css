@@ -283,6 +283,12 @@ textarea {
   gap: 8px;
 }
 
+.mfg-date-selects {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
 /* Photo Upload Dropzone */
 .dropzone {
   border: 2px dashed var(--border-strong);

@@ -26,6 +26,7 @@ import {
 import { exportPrintSheetPdf } from '../utils/pdfExport';
 import { BoxLabelInner } from './BoxLabelPreview';
 import ProductCardPreview from './ProductCardPreview';
+import MfgDateField from './MfgDateField';
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -467,7 +468,7 @@ export default function SheetGridStudio({
               </div>
             </div>
 
-            <div className="grid-3 field">
+            <div className="grid-2 field">
               <div>
                 <label className="field-label" htmlFor="sheet-mrp">
                   MRP ({draft.currency})
@@ -492,18 +493,14 @@ export default function SheetGridStudio({
                   onChange={(e) => setDraft((d) => ({ ...d, manufacturer: e.target.value }))}
                 />
               </div>
-              <div>
-                <label className="field-label" htmlFor="sheet-mfg-date">
-                  Date of Mfg
-                </label>
-                <input
-                  id="sheet-mfg-date"
-                  className="input"
-                  placeholder="e.g. AUG-2026"
-                  value={draft.mfgDate}
-                  onChange={(e) => setDraft((d) => ({ ...d, mfgDate: e.target.value }))}
-                />
-              </div>
+            </div>
+
+            <div className="field">
+              <MfgDateField
+                id="sheet-mfg-date"
+                value={draft.mfgDate}
+                onChange={(val) => setDraft((d) => ({ ...d, mfgDate: val }))}
+              />
             </div>
 
             {/* No. of Copies (capped by remaining fit on 11.5x17.5 in page) */}

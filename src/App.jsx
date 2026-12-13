@@ -38,6 +38,7 @@ import {
 } from './constants';
 import ProductCardPreview, { formatMrp } from './components/ProductCardPreview';
 import SheetGridStudio from './components/SheetGridStudio';
+import MfgDateField from './components/MfgDateField';
 import { exportProductCardPng } from './canvasExport';
 import { exportCatalogAllPdf, exportSingleCardPdf } from './utils/pdfExport';
 import { DEFAULT_PRINT_SHEET_SETTINGS, SHEET_HEIGHT_IN, SHEET_WIDTH_IN } from './sheetPacker';
@@ -1074,9 +1075,8 @@ export default function App() {
 
             {/* Box Label / Tag Metadata & QR */}
             {(activeTemplate.features.manufacturer ||
-              activeTemplate.features.mfgDate ||
               activeTemplate.features.originText) && (
-              <div className="grid-3 field">
+              <div className="grid-2 field">
                 {activeTemplate.features.manufacturer && (
                   <div>
                     <label className="field-label" htmlFor="mfg-by-input">
@@ -1090,20 +1090,6 @@ export default function App() {
                       onChange={(e) =>
                         setProduct((p) => ({ ...p, manufacturer: e.target.value }))
                       }
-                    />
-                  </div>
-                )}
-                {activeTemplate.features.mfgDate && (
-                  <div>
-                    <label className="field-label" htmlFor="mfg-date-input">
-                      Date of Mfg
-                    </label>
-                    <input
-                      id="mfg-date-input"
-                      className="input"
-                      placeholder="e.g. AUG-2026"
-                      value={product.mfgDate || ''}
-                      onChange={(e) => setProduct((p) => ({ ...p, mfgDate: e.target.value }))}
                     />
                   </div>
                 )}
@@ -1123,6 +1109,16 @@ export default function App() {
                     />
                   </div>
                 )}
+              </div>
+            )}
+
+            {activeTemplate.features.mfgDate && (
+              <div className="field">
+                <MfgDateField
+                  id="mfg-date-input"
+                  value={product.mfgDate || ''}
+                  onChange={(val) => setProduct((p) => ({ ...p, mfgDate: val }))}
+                />
               </div>
             )}
 
