@@ -785,12 +785,12 @@ export default function App() {
               <div className="field">
                 <label className="field-label" htmlFor="brand-title-input">
                   <span>Brand Name</span>
-                  <span className="field-hint">Top-left title (e.g. KIARA)</span>
+                  <span className="field-hint">Top-left title</span>
                 </label>
                 <input
                   id="brand-title-input"
                   className="input"
-                  placeholder="e.g. KIARA"
+                  placeholder="Enter brand name"
                   value={product.brandTitle || ''}
                   onChange={(e) => setProduct((p) => ({ ...p, brandTitle: e.target.value }))}
                 />
@@ -1089,7 +1089,7 @@ export default function App() {
                     <input
                       id="mfg-by-input"
                       className="input"
-                      placeholder="e.g. SB"
+                      placeholder="Enter manufacturer"
                       value={product.manufacturer || ''}
                       onChange={(e) =>
                         setProduct((p) => ({ ...p, manufacturer: e.target.value }))

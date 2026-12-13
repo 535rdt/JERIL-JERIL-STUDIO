@@ -3,7 +3,7 @@ import { CARD_THEMES, toLogicalPixels } from '../constants';
 import { BoxLabelInner, MinimalTagInner } from './BoxLabelPreview';
 
 export function formatMrp(mrp, currency) {
-  if (!mrp && mrp !== 0) return `${currency} 0`;
+  if (!mrp && mrp !== 0) return '';
   const cleaned = String(mrp).replace(/,/g, '').trim();
   const num = Number(cleaned);
   if (!Number.isNaN(num) && cleaned !== '') {
@@ -204,7 +204,7 @@ export default function ProductCardPreview({
                 wordBreak: 'break-word',
               }}
             >
-              {product.article?.trim() || 'ARTICLE NAME'}
+              {product.article?.trim() || ''}
             </div>
             {product.subtitle?.trim() && (
               <div
@@ -305,7 +305,7 @@ export default function ProductCardPreview({
               color: textColor,
             }}
           >
-            {product.colourName?.trim() || 'Standard'}
+            {product.colourName?.trim() || ''}
           </span>
         </div>
 

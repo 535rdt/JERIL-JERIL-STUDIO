@@ -115,48 +115,24 @@ export const CARD_THEMES = {
   },
 };
 
-export const SAMPLE_PRODUCT_SVG =
-  'data:image/svg+xml;utf8,' +
-  encodeURIComponent(`
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 650">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#f1f5f9"/>
-      <stop offset="100%" stop-color="#e2e8f0"/>
-    </linearGradient>
-    <linearGradient id="shoe" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1e3a8a"/>
-      <stop offset="100%" stop-color="#2563eb"/>
-    </linearGradient>
-  </defs>
-  <rect width="800" height="650" fill="url(#bg)"/>
-  <ellipse cx="400" cy="485" rx="235" ry="34" fill="#94a3b8" opacity="0.28"/>
-  <path d="M165 405 C175 330, 250 280, 325 265 L390 195 C415 170, 445 180, 465 215 L535 305 C590 325, 650 355, 655 410 C658 438, 632 455, 590 458 L205 458 C172 458, 160 435, 165 405 Z" fill="url(#shoe)"/>
-  <path d="M170 422 L648 422 C652 444, 628 462, 588 462 L208 462 C178 462, 166 445, 170 422 Z" fill="#ffffff"/>
-  <path d="M350 278 L425 225 M378 302 L452 252 M408 326 L480 280" stroke="#93c5fd" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="290" cy="375" r="18" fill="#ffffff" opacity="0.22"/>
-  <text x="400" y="560" text-anchor="middle" font-family="Arial, sans-serif" font-size="24" font-weight="700" fill="#64748b">UPLOAD YOUR PRODUCT PHOTO</text>
-</svg>
-`);
-
 export const DEFAULT_PRODUCT = {
-  id: 'default-sample',
-  brandTitle: 'KIARA',
-  photo: SAMPLE_PRODUCT_SVG,
+  id: 'draft-new',
+  brandTitle: '',
+  photo: '',
   secondaryPhoto: '',
-  article: 'BBF-10',
+  article: '',
   subtitle: '',
-  colourName: 'PRINT',
+  colourName: '',
   colourHex: '#111827',
   currency: '₹',
-  mrp: '599',
+  mrp: '',
   mrpSlashDash: true,
   showTaxNote: false,
-  sizes: ['6', '7', '8', '9', '10', '11', '12', '13', '14'],
+  sizes: [],
   sizeMarks: {}, // { '6': 'X', '7': '/', ... } or blank '' for hand-marking
-  manufacturer: 'SB',
-  mfgDate: 'AUG-2026',
-  originText: 'MADE IN INDIA',
+  manufacturer: '',
+  mfgDate: '',
+  originText: '',
   showQr: true,
   qrCustomText: '',
   photoFit: 'contain',

@@ -161,15 +161,15 @@ export default function SheetGridStudio({
   const candidateInches = getDesignSizeInches(candidateDesign);
 
   const [draft, setDraft] = useState(() => ({
-    photo: currentProduct?.photo || DEFAULT_PRODUCT.photo,
-    brandTitle: currentProduct?.brandTitle || 'KIARA',
+    photo: currentProduct?.photo || '',
+    brandTitle: currentProduct?.brandTitle || '',
     article: '',
     colourName: '',
     mrp: '',
-    manufacturer: currentProduct?.manufacturer || 'SB',
-    mfgDate: currentProduct?.mfgDate || 'AUG-2026',
-    originText: currentProduct?.originText || 'MADE IN INDIA',
-    sizes: currentProduct?.sizes || DEFAULT_PRODUCT.sizes,
+    manufacturer: currentProduct?.manufacturer || '',
+    mfgDate: currentProduct?.mfgDate || '',
+    originText: currentProduct?.originText || '',
+    sizes: currentProduct?.sizes || [],
     currency: currentProduct?.currency || '₹',
     mrpSlashDash: currentProduct?.mrpSlashDash ?? true,
     showQr: currentProduct?.showQr ?? true,
@@ -209,9 +209,9 @@ export default function SheetGridStudio({
         copies: count,
         productData: {
           ...mapped,
-          article: mapped.article.trim() || 'ART-01',
-          colourName: mapped.colourName.trim() || 'STD',
-          mrp: mapped.mrp.trim() || '599',
+          article: mapped.article.trim(),
+          colourName: mapped.colourName.trim(),
+          mrp: mapped.mrp.trim(),
         },
       };
     });
@@ -279,9 +279,9 @@ export default function SheetGridStudio({
       copies: count,
       productData: {
         ...draft,
-        article: draft.article.trim() || 'ART-01',
-        colourName: draft.colourName.trim() || 'STD',
-        mrp: draft.mrp.trim() || '599',
+        article: draft.article.trim(),
+        colourName: draft.colourName.trim(),
+        mrp: draft.mrp.trim(),
       },
     };
     setBatches((prev) => [...prev, newBatch]);
@@ -527,7 +527,7 @@ export default function SheetGridStudio({
                 <input
                   id="sheet-art-no"
                   className="input"
-                  placeholder="e.g. BBF-10"
+                  placeholder="Enter article number"
                   value={draft.article}
                   onChange={(e) => setDraft((d) => ({ ...d, article: e.target.value }))}
                 />
@@ -539,7 +539,7 @@ export default function SheetGridStudio({
                 <input
                   id="sheet-col"
                   className="input"
-                  placeholder="e.g. PRINT"
+                  placeholder="Enter colour"
                   value={draft.colourName}
                   onChange={(e) => setDraft((d) => ({ ...d, colourName: e.target.value }))}
                 />
@@ -554,7 +554,7 @@ export default function SheetGridStudio({
                 <input
                   id="sheet-mrp"
                   className="input"
-                  placeholder="e.g. 599"
+                  placeholder="Enter MRP"
                   value={draft.mrp}
                   onChange={(e) => setDraft((d) => ({ ...d, mrp: e.target.value }))}
                 />
@@ -566,7 +566,7 @@ export default function SheetGridStudio({
                 <input
                   id="sheet-mfg-by"
                   className="input"
-                  placeholder="e.g. SB"
+                  placeholder="Enter manufacturer"
                   value={draft.manufacturer}
                   onChange={(e) => setDraft((d) => ({ ...d, manufacturer: e.target.value }))}
                 />

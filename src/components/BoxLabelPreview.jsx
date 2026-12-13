@@ -7,7 +7,7 @@ export function formatBoxMrp(product) {
   const currency = product.currency || '₹';
   const raw = product.mrp;
   if (raw === '' || raw === undefined || raw === null) {
-    return `${currency}0${product.mrpSlashDash ? '/-' : ''}`;
+    return '';
   }
   const cleaned = String(raw).replace(/,/g, '').trim();
   const num = Number(cleaned);
@@ -315,7 +315,7 @@ export function BoxLabelInner({
           />
         ) : (
           <span style={{ color: '#94A3B8', fontSize: '12px', fontWeight: 600 }}>
-            UPLOAD PHOTO
+            {interactive ? 'No Photo' : ''}
           </span>
         )}
       </div>
@@ -366,7 +366,7 @@ export function BoxLabelInner({
           <span style={{ fontSize: `${fs}px`, fontWeight: 800 }}>ART NO</span>
           <span style={{ fontSize: `${fs}px`, fontWeight: 800 }}>:</span>
           <span style={{ fontSize: `${fs}px`, fontWeight: 800, wordBreak: 'break-word' }}>
-            {product.article?.trim() || 'BBF-10'}
+            {product.article?.trim() || ''}
           </span>
         </div>
       )
@@ -396,7 +396,7 @@ export function BoxLabelInner({
           <span style={{ fontSize: `${fs}px`, fontWeight: 800 }}>COLOUR</span>
           <span style={{ fontSize: `${fs}px`, fontWeight: 800 }}>:</span>
           <span style={{ fontSize: `${fs}px`, fontWeight: 800, wordBreak: 'break-word' }}>
-            {product.colourName?.trim() || 'PRINT'}
+            {product.colourName?.trim() || ''}
           </span>
         </div>
       )
@@ -684,20 +684,22 @@ export function MinimalTagInner({ product, design, logicalW, logicalH }) {
             textTransform: 'uppercase',
           }}
         >
-          {product.brandTitle?.trim() || 'BRAND'}
+          {product.brandTitle?.trim() || ''}
         </span>
-        <span
-          style={{
-            fontSize: `${Math.max(9, 11 * fScale)}px`,
-            fontWeight: 700,
-            background: '#0B0F19',
-            color: '#FFFFFF',
-            padding: '2px 7px',
-            borderRadius: '4px',
-          }}
-        >
-          {product.article || 'ART NO'}
-        </span>
+        {product.article?.trim() && (
+          <span
+            style={{
+              fontSize: `${Math.max(9, 11 * fScale)}px`,
+              fontWeight: 700,
+              background: '#0B0F19',
+              color: '#FFFFFF',
+              padding: '2px 7px',
+              borderRadius: '4px',
+            }}
+          >
+            {product.article}
+          </span>
+        )}
       </div>
 
       <div
@@ -731,7 +733,7 @@ export function MinimalTagInner({ product, design, logicalW, logicalH }) {
       <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8 }}>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: `${Math.max(9, 11 * fScale)}px`, fontWeight: 700, color: '#475569' }}>
-            COLOUR: <span style={{ color: '#0B0F19' }}>{product.colourName || 'STANDARD'}</span>
+            COLOUR: <span style={{ color: '#0B0F19' }}>{product.colourName?.trim() || ''}</span>
           </div>
           <div
             style={{

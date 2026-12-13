@@ -284,7 +284,7 @@ export async function exportProductCardPng(product, design) {
 
   ctx.fillStyle = textColor;
   ctx.font = `800 ${artValSize}px "Plus Jakarta Sans", Inter, sans-serif`;
-  const artLines = wrapTextLines(ctx, product.article?.trim() || 'ARTICLE NAME', maxArtW).slice(0, 2);
+  const artLines = wrapTextLines(ctx, product.article?.trim() || '', maxArtW).slice(0, 2);
   let curY = iy + artLabelSize + Math.max(3, 4 * fScale);
   for (const line of artLines) {
     ctx.fillText(line, ix, curY);
@@ -370,7 +370,7 @@ export async function exportProductCardPng(product, design) {
   const colValX = colLabelX + ctx.measureText(colLabel).width + Math.max(5, 7 * fScale);
   ctx.font = `700 ${Math.max(11, 13 * fScale)}px Inter, sans-serif`;
   ctx.fillStyle = textColor;
-  ctx.fillText(product.colourName?.trim() || 'Standard', colValX, rowCenterY);
+  ctx.fillText(product.colourName?.trim() || '', colValX, rowCenterY);
 
   // Draw Sizes
   if (sizeRows.length > 0) {
@@ -503,8 +503,8 @@ export async function drawBoxLabelOnCanvas(ctx, product, design, logicalW, logic
 
   // 4, 5, 6. ART NO, COLOUR, MRP
   const kvItems = [
-    { key: 'artNo', label: 'ART NO', value: product.article?.trim() || 'BBF-10', isMrp: false },
-    { key: 'colour', label: 'COLOUR', value: product.colourName?.trim() || 'PRINT', isMrp: false },
+    { key: 'artNo', label: 'ART NO', value: product.article?.trim() || '', isMrp: false },
+    { key: 'colour', label: 'COLOUR', value: product.colourName?.trim() || '', isMrp: false },
     { key: 'mrp', label: 'MRP', value: formatBoxMrp(product), isMrp: true },
   ];
 
@@ -667,19 +667,21 @@ async function drawMinimalTagOnCanvas(ctx, product, design, logicalW, logicalH) 
   ctx.font = `800 ${Math.max(12, 16 * fScale)}px "Plus Jakarta Sans", Arial, sans-serif`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText((product.brandTitle?.trim() || 'BRAND').toUpperCase(), pad, pad + headerH / 2);
+  ctx.fillText((product.brandTitle?.trim() || '').toUpperCase(), pad, pad + headerH / 2);
 
-  const artText = product.article?.trim() || 'ART NO';
-  const artFont = Math.max(9, 11 * fScale);
-  ctx.font = `700 ${artFont}px Inter, sans-serif`;
-  const artW = ctx.measureText(artText).width + 14;
-  const artH = artFont + 8;
-  ctx.fillStyle = '#0B0F19';
-  drawRoundedRect(ctx, pad + innerW - artW, pad + (headerH - artH) / 2, artW, artH, 4);
-  ctx.fill();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.textAlign = 'center';
-  ctx.fillText(artText, pad + innerW - artW / 2, pad + headerH / 2);
+  const artText = product.article?.trim() || '';
+  if (artText) {
+    const artFont = Math.max(9, 11 * fScale);
+    ctx.font = `700 ${artFont}px Inter, sans-serif`;
+    const artW = ctx.measureText(artText).width + 14;
+    const artH = artFont + 8;
+    ctx.fillStyle = '#0B0F19';
+    drawRoundedRect(ctx, pad + innerW - artW, pad + (headerH - artH) / 2, artW, artH, 4);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.fillText(artText, pad + innerW - artW / 2, pad + headerH / 2);
+  }
 
   const qrSize = qrImg ? Math.max(32, 46 * fScale) : 0;
   const footerH = Math.max(qrSize, 58 * fScale);
@@ -706,7 +708,7 @@ async function drawMinimalTagOnCanvas(ctx, product, design, logicalW, logicalH) 
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#0B0F19';
   ctx.font = `700 ${Math.max(9, 11 * fScale)}px Inter, sans-serif`;
-  ctx.fillText(`COLOUR: ${product.colourName || 'STANDARD'}`, pad, fy, textW);
+  ctx.fillText(`COLOUR: ${product.colourName?.trim() || ''}`, pad, fy, textW);
 
   const mrpSize = Math.max(14, 19 * fScale);
   ctx.font = `800 ${mrpSize}px "Plus Jakarta Sans", Arial, sans-serif`;
