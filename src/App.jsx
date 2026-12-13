@@ -1,0 +1,1875 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeftRight,
+  BookmarkPlus,
+  Check,
+  Copy,
+  Download,
+  Grid,
+  ImagePlus,
+  LayoutTemplate,
+  Layers,
+  Lock,
+  Move,
+  Package,
+  Plus,
+  Printer,
+  QrCode,
+  RotateCcw,
+  RotateCw,
+  Ruler,
+  Save,
+  Sparkles,
+  Trash2,
+  Unlock,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  CARD_SIZE_PRESETS,
+  CARD_THEMES,
+  COLOUR_PRESETS,
+  DEFAULT_DESIGN,
+  DEFAULT_PRODUCT,
+  PRODUCT_SIZE_PRESETS,
+  convertUnitValue,
+  toExportPixels,
+} from './constants';
+import ProductCardPreview, { formatMrp } from './components/ProductCardPreview';
+import SheetGridStudio from './components/SheetGridStudio';
+import { exportProductCardPng } from './canvasExport';
+import { DEFAULT_PRINT_SHEET_SETTINGS, SHEET_HEIGHT_IN, SHEET_WIDTH_IN } from './sheetPacker';
+import { getAllTemplates, getTemplateById } from './templates/registry';
+import {
+  BOX_PART_LABELS,
+  DEFAULT_BOX_LAYOUT,
+  TEXT_PARTS_ORDER,
+  mergeBoxLayout,
+} from './templates/boxLayoutDefaults';
+
+const STORAGE_KEY_CATALOG = 'jeril_product_catalog_v1';
+const STORAGE_KEY_DESIGN = 'jeril_card_design_v1';
+const STORAGE_KEY_SAVED_DESIGNS = 'jeril_saved_designs_v1';
+const STORAGE_KEY_SHEET_BATCHES = 'jeril_print_sheet_batches_v1';
+const STORAGE_KEY_SHEET_SETTINGS = 'jeril_print_sheet_settings_v1';
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function safeFileName(str) {
+  return (str || 'product-card')
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export default function App() {
+  const [product, setProduct] = useState(DEFAULT_PRODUCT);
+  const [design, setDesign] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_DESIGN);
+      return saved ? { ...DEFAULT_DESIGN, ...JSON.parse(saved) } : DEFAULT_DESIGN;
+    } catch {
+      return DEFAULT_DESIGN;
+    }
+  });
+  const [catalog, setCatalog] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_CATALOG);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [mode, setMode] = useState('single'); // 'single' | 'sheet'
+  const [sheetBatches, setSheetBatches] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_SHEET_BATCHES);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [sheetSettings, setSheetSettings] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_SHEET_SETTINGS);
+      return saved
+        ? { ...DEFAULT_PRINT_SHEET_SETTINGS, ...JSON.parse(saved) }
+        : DEFAULT_PRINT_SHEET_SETTINGS;
+    } catch {
+      return DEFAULT_PRINT_SHEET_SETTINGS;
+    }
+  });
+  const [resolvedSheetOrientation, setResolvedSheetOrientation] = useState('portrait');
+
+  const [activeCatalogId, setActiveCatalogId] = useState(null);
+  const [savedDesigns, setSavedDesigns] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_SAVED_DESIGNS);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [activeSavedDesignId, setActiveSavedDesignId] = useState(() => {
+    try {
+      const savedList = JSON.parse(localStorage.getItem(STORAGE_KEY_SAVED_DESIGNS) || '[]');
+      const curDesign = JSON.parse(localStorage.getItem(STORAGE_KEY_DESIGN) || '{}');
+      const matched = savedList.find((d) => d.id === curDesign.presetId);
+      return matched ? matched.id : null;
+    } catch {
+      return null;
+    }
+  });
+  const [saveDesignName, setSaveDesignName] = useState('');
+  const [presetNameInput, setPresetNameInput] = useState(() => {
+    try {
+      const savedList = JSON.parse(localStorage.getItem(STORAGE_KEY_SAVED_DESIGNS) || '[]');
+      const curDesign = JSON.parse(localStorage.getItem(STORAGE_KEY_DESIGN) || '{}');
+      const matched = savedList.find((d) => d.id === curDesign.presetId);
+      if (matched) return matched.name;
+      const std = CARD_SIZE_PRESETS.find((p) => p.id === curDesign.presetId);
+      if (std && std.id !== 'custom') return std.name;
+      if (curDesign.width && curDesign.height) {
+        return `Custom (${curDesign.width}×${curDesign.height} ${curDesign.unit || 'mm'})`;
+      }
+    } catch {
+      // ignore
+    }
+    return 'Box Label (140×95 mm)';
+  });
+  const [selectedPart, setSelectedPart] = useState(null);
+  const [customSizeInput, setCustomSizeInput] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [printAllMode, setPrintAllMode] = useState(false);
+  const [toast, setToast] = useState('');
+  const fileInputRef = useRef(null);
+  const secondaryFileRef = useRef(null);
+
+  const templates = getAllTemplates();
+  const activeTemplate = getTemplateById(design.templateId);
+
+  const handleToggleSizeMark = (sizeKey) => {
+    setProduct((prev) => {
+      const current = (prev.sizeMarks && prev.sizeMarks[sizeKey]) || '';
+      const nextMark = current === '' ? '/' : current === '/' ? 'X' : '';
+      return {
+        ...prev,
+        sizeMarks: {
+          ...(prev.sizeMarks || {}),
+          [sizeKey]: nextMark,
+        },
+      };
+    });
+  };
+
+  const handleSelectTemplate = (tplId) => {
+    const tpl = getTemplateById(tplId);
+    setActiveSavedDesignId(null);
+    setSelectedPart(null);
+    setDesign((prev) => ({
+      ...prev,
+      templateId: tpl.id,
+      ...(tpl.recommendedSize || {}),
+    }));
+    showToast(`Switched design to ${tpl.name}`);
+  };
+
+  const handleSaveCustomDesign = (asNew = true, explicitName = '') => {
+    const rawName = (explicitName || saveDesignName || presetNameInput).trim();
+    const fallbackName = `Custom Preset ${savedDesigns.length + 1} (${design.width}×${design.height} ${design.unit})`;
+    const name = rawName || fallbackName;
+    const id = !asNew && activeSavedDesignId ? activeSavedDesignId : `des-${Date.now()}`;
+    const entry = {
+      id,
+      name,
+      design: JSON.parse(JSON.stringify({ ...design, presetId: id })),
+      updatedAt: Date.now(),
+    };
+    setSavedDesigns((prev) => {
+      const idx = prev.findIndex((d) => d.id === id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = entry;
+        return copy;
+      }
+      return [entry, ...prev];
+    });
+    setActiveSavedDesignId(id);
+    setDesign((prev) => ({ ...prev, presetId: id }));
+    setPresetNameInput(entry.name);
+    setSaveDesignName('');
+    showToast(
+      !asNew && activeSavedDesignId
+        ? `Updated preset "${entry.name}"`
+        : `Saved preset "${entry.name}"`
+    );
+  };
+
+  const handleLoadSavedDesign = (entry) => {
+    setDesign({ ...DEFAULT_DESIGN, ...entry.design, presetId: entry.id });
+    setActiveSavedDesignId(entry.id);
+    setPresetNameInput(entry.name);
+    setSelectedPart(null);
+    showToast(`Loaded preset "${entry.name}"`);
+  };
+
+  const handleDeleteSavedDesign = (id) => {
+    setSavedDesigns((prev) => prev.filter((d) => d.id !== id));
+    if (activeSavedDesignId === id) {
+      setActiveSavedDesignId(null);
+      setDesign((prev) => ({ ...prev, presetId: 'custom' }));
+      setPresetNameInput(`Custom (${design.width}×${design.height} ${design.unit})`);
+    }
+    showToast('Deleted saved preset');
+  };
+
+  const handleResetAllPositions = () => {
+    setDesign((prev) => ({
+      ...prev,
+      boxLayout: DEFAULT_BOX_LAYOUT,
+    }));
+    setSelectedPart(null);
+    showToast('Reset all part positions');
+  };
+
+  const handleResetSinglePart = (key) => {
+    if (!key || !DEFAULT_BOX_LAYOUT[key]) return;
+    setDesign((prev) => ({
+      ...prev,
+      boxLayout: {
+        ...mergeBoxLayout(prev.boxLayout),
+        [key]: { ...DEFAULT_BOX_LAYOUT[key] },
+      },
+    }));
+  };
+
+  const handleChangePartFontSize = (partKey, nextValue) => {
+    if (!partKey) return;
+    const clamped = Math.min(72, Math.max(6, Number(nextValue) || 12));
+    setDesign((prev) => {
+      const current = mergeBoxLayout(prev.boxLayout);
+      const part = current[partKey];
+      if (!part) return prev;
+      return {
+        ...prev,
+        boxLayout: {
+          ...current,
+          [partKey]: { ...part, fontSize: Number(clamped.toFixed(1)) },
+        },
+      };
+    });
+  };
+
+  const showToast = (msg) => {
+    setToast(msg);
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 2600);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_DESIGN, JSON.stringify(design));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [design]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_SAVED_DESIGNS, JSON.stringify(savedDesigns));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [savedDesigns]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_CATALOG, JSON.stringify(catalog));
+    } catch {
+      showToast('Storage full — remove old items if needed');
+    }
+  }, [catalog]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_SHEET_BATCHES, JSON.stringify(sheetBatches));
+    } catch {
+      showToast('Sheet storage full — remove older items if needed');
+    }
+  }, [sheetBatches]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_SHEET_SETTINGS, JSON.stringify(sheetSettings));
+    } catch {
+      // ignore
+    }
+  }, [sheetSettings]);
+
+  // Clipboard image paste support
+  useEffect(() => {
+    const onPaste = async (e) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            const url = await readFileAsDataUrl(file);
+            setProduct((prev) => ({ ...prev, photo: url }));
+            showToast('Pasted product photo from clipboard');
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+
+  const handlePhotoFile = async (file) => {
+    if (!file || !file.type.startsWith('image/')) {
+      showToast('Please select a valid image file (PNG, JPG, WebP)');
+      return;
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      setProduct((prev) => ({ ...prev, photo: dataUrl, photoZoom: 1, photoRotate: 0 }));
+      showToast('Product photo uploaded');
+    } catch {
+      showToast('Failed to read image file');
+    }
+  };
+
+  const handleAddCustomSizes = () => {
+    const raw = customSizeInput.trim();
+    if (!raw) return;
+    const parts = raw
+      .split(/[,;/]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+
+    setProduct((prev) => {
+      const existing = new Set(prev.sizes);
+      const next = [...prev.sizes];
+      for (const p of parts) {
+        if (!existing.has(p)) {
+          existing.add(p);
+          next.push(p);
+        }
+      }
+      return { ...prev, sizes: next };
+    });
+    setCustomSizeInput('');
+  };
+
+  const handleRemoveSize = (sizeToRemove) => {
+    setProduct((prev) => ({
+      ...prev,
+      sizes: prev.sizes.filter((s) => s !== sizeToRemove),
+    }));
+  };
+
+  const handleApplySizePreset = (sizes) => {
+    setProduct((prev) => ({ ...prev, sizes: [...sizes] }));
+  };
+
+  const handleSelectCardPreset = (presetId) => {
+    const savedPreset = savedDesigns.find((d) => d.id === presetId);
+    if (savedPreset) {
+      handleLoadSavedDesign(savedPreset);
+      return;
+    }
+    const found = CARD_SIZE_PRESETS.find((p) => p.id === presetId);
+    if (!found) return;
+    setActiveSavedDesignId(null);
+    if (presetId === 'custom') {
+      setDesign((prev) => ({ ...prev, presetId: 'custom' }));
+      setPresetNameInput(`Custom (${design.width}×${design.height} ${design.unit})`);
+      return;
+    }
+    setDesign((prev) => ({
+      ...prev,
+      presetId: found.id,
+      width: found.width,
+      height: found.height,
+      unit: found.unit,
+    }));
+    setPresetNameInput(found.name);
+  };
+
+  const handleDimensionChange = (axis, rawValue) => {
+    const val = Math.max(1, Number(rawValue) || 1);
+    setDesign((prev) => {
+      const ratio = prev.width / (prev.height || 1);
+      if (axis === 'width') {
+        const nextH = prev.lockAspect
+          ? prev.unit === 'px'
+            ? Math.max(1, Math.round(val / ratio))
+            : Number(Math.max(0.5, val / ratio).toFixed(2))
+          : prev.height;
+        return { ...prev, presetId: 'custom', width: val, height: nextH };
+      } else {
+        const nextW = prev.lockAspect
+          ? prev.unit === 'px'
+            ? Math.max(1, Math.round(val * ratio))
+            : Number(Math.max(0.5, val * ratio).toFixed(2))
+          : prev.width;
+        return { ...prev, presetId: 'custom', width: nextW, height: val };
+      }
+    });
+  };
+
+  const handleUnitChange = (newUnit) => {
+    setDesign((prev) => {
+      if (prev.unit === newUnit) return prev;
+      return {
+        ...prev,
+        presetId: 'custom',
+        unit: newUnit,
+        width: convertUnitValue(prev.width, prev.unit, newUnit),
+        height: convertUnitValue(prev.height, prev.unit, newUnit),
+      };
+    });
+  };
+
+  const handleSwapOrientation = () => {
+    setDesign((prev) => ({
+      ...prev,
+      presetId: 'custom',
+      width: prev.height,
+      height: prev.width,
+    }));
+  };
+
+  const handleSaveToCatalog = (asNew = false) => {
+    if (!product.article.trim()) {
+      showToast('Enter an Article name or code first');
+      return;
+    }
+    const id = !asNew && activeCatalogId ? activeCatalogId : `prod-${Date.now()}`;
+    const entry = {
+      ...product,
+      id,
+      updatedAt: Date.now(),
+    };
+
+    setCatalog((prev) => {
+      const idx = prev.findIndex((item) => item.id === id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = entry;
+        return copy;
+      }
+      return [entry, ...prev];
+    });
+    setActiveCatalogId(id);
+    showToast(asNew || !activeCatalogId ? 'Added product to catalog' : 'Updated product in catalog');
+  };
+
+  const handleNewProduct = () => {
+    setActiveCatalogId(null);
+    setProduct({
+      ...DEFAULT_PRODUCT,
+      id: `draft-${Date.now()}`,
+      article: '',
+      subtitle: '',
+      mrp: '',
+    });
+    showToast('Started a fresh product entry');
+  };
+
+  const handleDownloadPng = async (targetProduct = product) => {
+    setExporting(true);
+    try {
+      const { blob } = await exportProductCardPng(targetProduct, design);
+      if (!blob) throw new Error('Could not generate image');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeFileName(targetProduct.article)}-${design.width}x${design.height}${design.unit}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Downloaded high-res PNG');
+    } catch (err) {
+      console.error(err);
+      showToast('Export failed — check photo format');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handlePrint = (all = false) => {
+    setPrintAllMode(all);
+    setTimeout(() => {
+      window.print();
+    }, 80);
+  };
+
+  const exportPxW = toExportPixels(design.width, design.unit);
+  const exportPxH = toExportPixels(design.height, design.unit);
+
+  const totalSheetCopies = sheetBatches.reduce((sum, b) => sum + (Number(b.copies) || 0), 0);
+  const printPageSizeCss =
+    resolvedSheetOrientation === 'landscape'
+      ? `${SHEET_HEIGHT_IN}in ${SHEET_WIDTH_IN}in`
+      : `${SHEET_WIDTH_IN}in ${SHEET_HEIGHT_IN}in`;
+
+  return (
+    <div className="app-shell">
+      {mode === 'sheet' && (
+        <style>{`@media print { @page { size: ${printPageSizeCss}; margin: 0; } }`}</style>
+      )}
+      {/* Top Bar */}
+      <header className="topbar no-print">
+        <div className="brand">
+          <div className="brand-icon">
+            <Package size={20} />
+          </div>
+          <div>
+            <h1>JERIL&amp;JERIL STUDIO</h1>
+            <p>Product cards, custom sizes &amp; 11.5×17.5&quot; print sheets</p>
+          </div>
+        </div>
+
+        <div className="mode-switcher" role="tablist" aria-label="Studio Mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'single'}
+            className={`mode-tab ${mode === 'single' ? 'active' : ''}`}
+            onClick={() => setMode('single')}
+          >
+            <ImagePlus size={14} /> Single Card / Label
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'sheet'}
+            className={`mode-tab ${mode === 'sheet' ? 'active' : ''}`}
+            onClick={() => setMode('sheet')}
+          >
+            <Grid size={14} /> 11.5×17.5 Print Sheet
+            {totalSheetCopies > 0 && <span className="mode-count">{totalSheetCopies}</span>}
+          </button>
+        </div>
+
+        <div className="topbar-actions">
+          {mode === 'single' ? (
+            <>
+              <button type="button" className="btn" onClick={handleNewProduct}>
+                <Plus size={15} /> New Product
+              </button>
+              <button type="button" className="btn btn-soft" onClick={() => handleSaveToCatalog(false)}>
+                <Save size={15} /> {activeCatalogId ? 'Update Saved' : 'Save to Catalog'}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => handlePrint(false)}
+                title="Print or Save as PDF at exact custom size"
+              >
+                <Printer size={15} /> Print / PDF
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={exporting}
+                onClick={() => handleDownloadPng(product)}
+              >
+                <Download size={15} /> {exporting ? 'Exporting…' : 'Download PNG'}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={totalSheetCopies === 0}
+              onClick={() => window.print()}
+            >
+              <Printer size={15} /> Print 11.5×17.5 Sheet
+            </button>
+          )}
+        </div>
+      </header>
+
+      {mode === 'sheet' ? (
+        <SheetGridStudio
+          batches={sheetBatches}
+          setBatches={setSheetBatches}
+          settings={sheetSettings}
+          setSettings={setSheetSettings}
+          savedDesigns={savedDesigns}
+          currentDesign={design}
+          currentProduct={product}
+          catalog={catalog}
+          onPrintSheet={() => window.print()}
+          onOrientationResolved={setResolvedSheetOrientation}
+          showToast={showToast}
+        />
+      ) : (
+      <>
+      {/* Main Studio Workspace */}
+      <main className="workspace no-print">
+        {/* Left Column: Template Switcher + Product Inputs + Custom Size Controls */}
+        <section className="controls-column">
+          {/* 0. Extensible Design Template Selector */}
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <LayoutTemplate size={16} color="#2563EB" /> Label / Card Design
+              </h2>
+              <span className="panel-badge">{templates.length} designs</span>
+            </div>
+            <div className="template-list">
+              {templates.map((tpl) => {
+                const isSelected = activeTemplate.id === tpl.id && !activeSavedDesignId;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className={`template-option ${isSelected ? 'active' : ''}`}
+                    onClick={() => handleSelectTemplate(tpl.id)}
+                  >
+                    <div className="template-option-top">
+                      <span className="template-option-name">{tpl.name}</span>
+                      <span className="template-option-badge">{tpl.badge}</span>
+                    </div>
+                    <div className="template-option-desc">{tpl.description}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Save & Load User-Arranged Designs */}
+            <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+              <div className="field-label">
+                <span>Save Current Arrangement</span>
+                {activeSavedDesignId && (
+                  <button
+                    type="button"
+                    className="chip-btn active"
+                    onClick={() => handleSaveCustomDesign(false)}
+                  >
+                    Update Active
+                  </button>
+                )}
+              </div>
+              <div className="inline-add">
+                <input
+                  className="input"
+                  placeholder="Design name (e.g. Aquaria Layout)"
+                  value={saveDesignName}
+                  onChange={(e) => setSaveDesignName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveCustomDesign(true);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-soft"
+                  onClick={() => handleSaveCustomDesign(true)}
+                >
+                  <BookmarkPlus size={14} /> Save Design
+                </button>
+              </div>
+
+              {savedDesigns.length > 0 && (
+                <div className="saved-designs-list">
+                  {savedDesigns.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className={`saved-design-row ${
+                        activeSavedDesignId === entry.id ? 'active' : ''
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        className="saved-design-load"
+                        onClick={() => handleLoadSavedDesign(entry)}
+                      >
+                        <span className="saved-design-name">{entry.name}</span>
+                        <span className="saved-design-meta">
+                          {entry.design.width}×{entry.design.height}
+                          {entry.design.unit}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn danger"
+                        title="Delete saved design"
+                        onClick={() => handleDeleteSavedDesign(entry.id)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 1. Product Photo & Details */}
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <ImagePlus size={16} color="#2563EB" /> Product Details
+              </h2>
+              <span className="panel-badge">Photo · Article · Colour · MRP</span>
+            </div>
+
+            {activeTemplate.features.brandTitle && (
+              <div className="field">
+                <label className="field-label" htmlFor="brand-title-input">
+                  <span>Brand Name</span>
+                  <span className="field-hint">Top-left title (e.g. KIARA)</span>
+                </label>
+                <input
+                  id="brand-title-input"
+                  className="input"
+                  placeholder="e.g. KIARA"
+                  value={product.brandTitle || ''}
+                  onChange={(e) => setProduct((p) => ({ ...p, brandTitle: e.target.value }))}
+                />
+              </div>
+            )}
+
+            {/* Photo Dropzone */}
+            <div className="field">
+              <div className="field-label">
+                <span>Product Photo</span>
+                <span className="field-hint">Click, drop, or Ctrl+V paste</span>
+              </div>
+              <div
+                className={`dropzone ${dragging ? 'dragging' : ''}`}
+                onClick={() => fileInputRef.current?.click()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragging(false);
+                  const file = e.dataTransfer.files?.[0];
+                  if (file) handlePhotoFile(file);
+                }}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) handlePhotoFile(file);
+                    e.target.value = '';
+                  }}
+                />
+                {product.photo ? (
+                  <div className="dropzone-preview-row">
+                    <img src={product.photo} alt="Preview" className="dropzone-thumb" />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="dropzone-title">Photo ready</div>
+                      <div className="dropzone-sub">Click or drop a new image to replace</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        fileInputRef.current?.click();
+                      }}
+                    >
+                      <Upload size={13} /> Change
+                    </button>
+                  </div>
+                ) : (
+                  <div className="dropzone-empty">
+                    <Upload size={22} color="#2563EB" />
+                    <div className="dropzone-title">Upload Product Photo</div>
+                    <div className="dropzone-sub">PNG, JPG, WebP supported</div>
+                  </div>
+                )}
+              </div>
+
+              {/* Photo Fit / Zoom / Rotate */}
+              {product.photo && (
+                <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="grid-2">
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className={`chip-btn ${product.photoFit === 'contain' ? 'active' : ''}`}
+                        style={{ flex: 1 }}
+                        onClick={() => setProduct((p) => ({ ...p, photoFit: 'contain' }))}
+                      >
+                        Fit Full Photo
+                      </button>
+                      <button
+                        type="button"
+                        className={`chip-btn ${product.photoFit === 'cover' ? 'active' : ''}`}
+                        style={{ flex: 1 }}
+                        onClick={() => setProduct((p) => ({ ...p, photoFit: 'cover' }))}
+                      >
+                        Fill Frame
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          setProduct((p) => ({ ...p, photoRotate: ((p.photoRotate || 0) + 90) % 360 }))
+                        }
+                      >
+                        <RotateCw size={13} /> Rotate
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-ghost"
+                        onClick={() => setProduct((p) => ({ ...p, photo: '' }))}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="slider-row">
+                    <span className="field-hint" style={{ minWidth: 38 }}>
+                      Zoom
+                    </span>
+                    <input
+                      type="range"
+                      min="0.6"
+                      max="2.2"
+                      step="0.05"
+                      value={product.photoZoom || 1}
+                      onChange={(e) =>
+                        setProduct((p) => ({ ...p, photoZoom: Number(e.target.value) }))
+                      }
+                    />
+                    <span className="slider-val">{Math.round((product.photoZoom || 1) * 100)}%</span>
+                  </div>
+                </div>
+              )}
+
+              {activeTemplate.features.secondaryPhoto && (
+                <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    ref={secondaryFileRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        const url = await readFileAsDataUrl(file);
+                        setProduct((p) => ({ ...p, secondaryPhoto: url }));
+                        showToast('Added side-view inset photo');
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => secondaryFileRef.current?.click()}
+                  >
+                    <ImagePlus size={13} />{' '}
+                    {product.secondaryPhoto ? 'Change Side Photo' : 'Add Side Photo (Optional)'}
+                  </button>
+                  {product.secondaryPhoto && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger-ghost"
+                      onClick={() => setProduct((p) => ({ ...p, secondaryPhoto: '' }))}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Article & Subtitle */}
+            <div className="grid-2 field">
+              <div>
+                <label className="field-label" htmlFor="article-input">
+                  Article No. / Name
+                </label>
+                <input
+                  id="article-input"
+                  className="input"
+                  placeholder="e.g. ART-2048 PRO"
+                  value={product.article}
+                  onChange={(e) => setProduct((p) => ({ ...p, article: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="subtitle-input">
+                  Category / Note <span className="field-hint">(Optional)</span>
+                </label>
+                <input
+                  id="subtitle-input"
+                  className="input"
+                  placeholder="e.g. Men's Sneaker"
+                  value={product.subtitle}
+                  onChange={(e) => setProduct((p) => ({ ...p, subtitle: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            {/* Colour */}
+            <div className="field">
+              <label className="field-label" htmlFor="colour-input">
+                <span>Colour</span>
+                <span className="field-hint">Name + Swatch</span>
+              </label>
+              <div className="colour-row">
+                <input
+                  type="color"
+                  aria-label="Colour swatch"
+                  className="swatch-input"
+                  value={product.colourHex || '#1E3A8A'}
+                  onChange={(e) => setProduct((p) => ({ ...p, colourHex: e.target.value }))}
+                />
+                <input
+                  id="colour-input"
+                  className="input"
+                  placeholder="e.g. Navy Blue, Olive, Tan..."
+                  value={product.colourName}
+                  onChange={(e) => setProduct((p) => ({ ...p, colourName: e.target.value }))}
+                />
+              </div>
+              <div className="swatch-presets">
+                {COLOUR_PRESETS.map((c) => (
+                  <button
+                    key={c.name}
+                    type="button"
+                    title={c.name}
+                    className={`swatch-dot ${
+                      product.colourHex?.toLowerCase() === c.hex.toLowerCase() ? 'active' : ''
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                    onClick={() =>
+                      setProduct((p) => ({ ...p, colourName: c.name, colourHex: c.hex }))
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+
+            {/* MRP */}
+            <div className="field">
+              <label className="field-label" htmlFor="mrp-input">
+                <span>MRP (Price)</span>
+                <div style={{ display: 'flex', gap: 10 }}>
+                  {activeTemplate.features.slashDashMrp && (
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(product.mrpSlashDash)}
+                        onChange={(e) =>
+                          setProduct((p) => ({ ...p, mrpSlashDash: e.target.checked }))
+                        }
+                      />
+                      <span className="field-hint">/- suffix</span>
+                    </label>
+                  )}
+                  {!activeTemplate.features.sizeMatrix && (
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(product.showTaxNote)}
+                        onChange={(e) =>
+                          setProduct((p) => ({ ...p, showTaxNote: e.target.checked }))
+                        }
+                      />
+                      <span className="field-hint">Incl. of all taxes</span>
+                    </label>
+                  )}
+                </div>
+              </label>
+              <div className="mrp-group">
+                <select
+                  aria-label="Currency"
+                  className="select mrp-currency"
+                  value={product.currency}
+                  onChange={(e) => setProduct((p) => ({ ...p, currency: e.target.value }))}
+                >
+                  <option value="₹">₹</option>
+                  <option value="$">$</option>
+                  <option value="€">€</option>
+                  <option value="£">£</option>
+                  <option value="AED">AED</option>
+                </select>
+                <input
+                  id="mrp-input"
+                  className="input"
+                  placeholder="e.g. 599"
+                  value={product.mrp}
+                  onChange={(e) => setProduct((p) => ({ ...p, mrp: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            {/* Box Label / Tag Metadata & QR */}
+            {(activeTemplate.features.manufacturer ||
+              activeTemplate.features.mfgDate ||
+              activeTemplate.features.originText) && (
+              <div className="grid-3 field">
+                {activeTemplate.features.manufacturer && (
+                  <div>
+                    <label className="field-label" htmlFor="mfg-by-input">
+                      Mfg By
+                    </label>
+                    <input
+                      id="mfg-by-input"
+                      className="input"
+                      placeholder="e.g. SB"
+                      value={product.manufacturer || ''}
+                      onChange={(e) =>
+                        setProduct((p) => ({ ...p, manufacturer: e.target.value }))
+                      }
+                    />
+                  </div>
+                )}
+                {activeTemplate.features.mfgDate && (
+                  <div>
+                    <label className="field-label" htmlFor="mfg-date-input">
+                      Date of Mfg
+                    </label>
+                    <input
+                      id="mfg-date-input"
+                      className="input"
+                      placeholder="e.g. AUG-2026"
+                      value={product.mfgDate || ''}
+                      onChange={(e) => setProduct((p) => ({ ...p, mfgDate: e.target.value }))}
+                    />
+                  </div>
+                )}
+                {activeTemplate.features.originText && (
+                  <div>
+                    <label className="field-label" htmlFor="origin-input">
+                      Origin
+                    </label>
+                    <input
+                      id="origin-input"
+                      className="input"
+                      placeholder="MADE IN INDIA"
+                      value={product.originText || ''}
+                      onChange={(e) =>
+                        setProduct((p) => ({ ...p, originText: e.target.value }))
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTemplate.features.qrCode && (
+              <div className="field">
+                <div className="field-label">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <QrCode size={13} color="#2563EB" /> QR Code
+                  </span>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(product.showQr)}
+                      onChange={(e) =>
+                        setProduct((p) => ({ ...p, showQr: e.target.checked }))
+                      }
+                    />
+                    <span className="field-hint">Show QR</span>
+                  </label>
+                </div>
+                {product.showQr && (
+                  <input
+                    className="input"
+                    placeholder="Auto from Article/Colour/MRP (or type custom QR text/URL)"
+                    value={product.qrCustomText || ''}
+                    onChange={(e) =>
+                      setProduct((p) => ({ ...p, qrCustomText: e.target.value }))
+                    }
+                  />
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Custom Product Sizes */}
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <Sparkles size={16} color="#2563EB" /> Product Sizes (Custom)
+              </h2>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={design.showSizeLabel}
+                  onChange={(e) =>
+                    setDesign((d) => ({ ...d, showSizeLabel: e.target.checked }))
+                  }
+                />
+                Show
+              </label>
+            </div>
+
+            <div className="preset-tabs">
+              {PRODUCT_SIZE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="chip-btn"
+                  onClick={() => handleApplySizePreset(preset.sizes)}
+                >
+                  {preset.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="chip-btn"
+                onClick={() => setProduct((p) => ({ ...p, sizes: [] }))}
+              >
+                Clear
+              </button>
+            </div>
+
+            <div className="inline-add">
+              <input
+                className="input"
+                placeholder="Type custom size(s), e.g. 7, 8.5, 42, 12x18 cm"
+                value={customSizeInput}
+                onChange={(e) => setCustomSizeInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCustomSizes();
+                  }
+                }}
+              />
+              <button type="button" className="btn btn-soft" onClick={handleAddCustomSizes}>
+                <Plus size={14} /> Add
+              </button>
+            </div>
+
+            {product.sizes.length > 0 && (
+              <>
+                <div className="size-pills">
+                  {product.sizes.map((sz, idx) => (
+                    <span key={`${sz}-${idx}`} className="size-pill">
+                      {sz}
+                      <button
+                        type="button"
+                        aria-label={`Remove size ${sz}`}
+                        onClick={() => handleRemoveSize(sz)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                {activeTemplate.features.sizeMatrix && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span className="field-hint">
+                      Click any size box on the label preview to mark | or ✕, or leave blank for pen
+                    </span>
+                    {Object.values(product.sizeMarks || {}).some(Boolean) && (
+                      <button
+                        type="button"
+                        className="chip-btn"
+                        onClick={() => setProduct((p) => ({ ...p, sizeMarks: {} }))}
+                      >
+                        Clear Marks
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* 3. Custom Output / Card / Label Size & Layout */}
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <Ruler size={16} color="#2563EB" /> Custom Card / Label Size
+              </h2>
+              <span className="panel-badge">
+                {exportPxW} × {exportPxH} px
+              </span>
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="size-preset">
+                <span>Size Preset</span>
+                <span className="field-hint">
+                  {activeSavedDesignId ? 'Saved Custom Preset' : 'Standard / Custom'}
+                </span>
+              </label>
+              <select
+                id="size-preset"
+                className="select"
+                value={activeSavedDesignId || design.presetId}
+                onChange={(e) => handleSelectCardPreset(e.target.value)}
+              >
+                {savedDesigns.length > 0 && (
+                  <optgroup label="Saved Custom Design Presets">
+                    {savedDesigns.map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {entry.name} ({entry.design.width}×{entry.design.height} {entry.design.unit})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Standard Sizes">
+                  {CARD_SIZE_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+
+              <div style={{ marginTop: 8 }}>
+                <label className="field-label" htmlFor="preset-name-input">
+                  <span>Preset Name (Editable)</span>
+                  <span className="field-hint">Saves size + full custom design</span>
+                </label>
+                <div className="inline-add">
+                  <input
+                    id="preset-name-input"
+                    className="input"
+                    placeholder="Enter preset name, e.g. Aquaria Box"
+                    value={presetNameInput}
+                    onChange={(e) => setPresetNameInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveCustomDesign(!activeSavedDesignId, presetNameInput);
+                      }
+                    }}
+                  />
+                  {activeSavedDesignId ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-soft btn-sm"
+                        title="Save renamed/updated preset"
+                        onClick={() => handleSaveCustomDesign(false, presetNameInput)}
+                      >
+                        <Save size={13} /> Save
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        title="Save as a new preset"
+                        onClick={() => handleSaveCustomDesign(true, presetNameInput)}
+                      >
+                        <Plus size={13} /> New
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-ghost"
+                        title="Delete preset"
+                        onClick={() => handleDeleteSavedDesign(activeSavedDesignId)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-soft btn-sm"
+                      onClick={() => handleSaveCustomDesign(true, presetNameInput)}
+                    >
+                      <Save size={13} /> Save Preset
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="field">
+              <div className="field-label">
+                <span>Custom Width × Height</span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    title="Swap Width and Height"
+                    onClick={handleSwapOrientation}
+                  >
+                    <ArrowLeftRight size={12} /> Swap
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${design.lockAspect ? 'btn-soft' : ''}`}
+                    title="Lock Aspect Ratio"
+                    onClick={() => setDesign((d) => ({ ...d, lockAspect: !d.lockAspect }))}
+                  >
+                    {design.lockAspect ? <Lock size={12} /> : <Unlock size={12} />}
+                  </button>
+                </div>
+              </div>
+              <div className="grid-3">
+                <div>
+                  <input
+                    type="number"
+                    min="1"
+                    step={design.unit === 'px' ? '10' : '1'}
+                    aria-label="Custom Width"
+                    className="input"
+                    value={design.width}
+                    onChange={(e) => handleDimensionChange('width', e.target.value)}
+                  />
+                </div>
+                <div>
+                  <input
+                    type="number"
+                    min="1"
+                    step={design.unit === 'px' ? '10' : '1'}
+                    aria-label="Custom Height"
+                    className="input"
+                    value={design.height}
+                    onChange={(e) => handleDimensionChange('height', e.target.value)}
+                  />
+                </div>
+                <div>
+                  <select
+                    aria-label="Dimension Unit"
+                    className="select"
+                    value={design.unit}
+                    onChange={(e) => handleUnitChange(e.target.value)}
+                  >
+                    <option value="px">px</option>
+                    <option value="mm">mm</option>
+                    <option value="cm">cm</option>
+                    <option value="in">in</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Layout Mode (Modern Card) */}
+            {activeTemplate.features.layoutVariant && (
+              <div className="field">
+                <label className="field-label">Card Layout</label>
+                <div className="segmented">
+                  {[
+                    { id: 'vertical', label: 'Vertical' },
+                    { id: 'horizontal', label: 'Horizontal' },
+                    { id: 'sticker', label: 'Sticker' },
+                    { id: 'overlay', label: 'Overlay' },
+                  ].map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      className={`seg-btn ${design.layout === l.id ? 'active' : ''}`}
+                      onClick={() => setDesign((d) => ({ ...d, layout: l.id }))}
+                    >
+                      {l.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Theme + Accent (Modern Card) */}
+            {activeTemplate.features.themeVariant && (
+              <div className="grid-2 field">
+                <div>
+                  <label className="field-label" htmlFor="theme-select">
+                    Theme
+                  </label>
+                  <select
+                    id="theme-select"
+                    className="select"
+                    value={design.theme}
+                    onChange={(e) => setDesign((d) => ({ ...d, theme: e.target.value }))}
+                  >
+                    {Object.values(CARD_THEMES).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="field-label">Accent Colour</label>
+                  <div className="colour-row">
+                    <input
+                      type="color"
+                      className="swatch-input"
+                      value={design.accentColor}
+                      onChange={(e) => setDesign((d) => ({ ...d, accentColor: e.target.value }))}
+                    />
+                    <input
+                      className="input"
+                      value={design.accentColor}
+                      onChange={(e) => setDesign((d) => ({ ...d, accentColor: e.target.value }))}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Usable Size Tuning Sliders */}
+            {activeTemplate.features.layoutVariant && design.layout !== 'overlay' && (
+              <div className="field">
+                <div className="field-label">
+                  <span>Photo Area Size</span>
+                  <span className="field-hint">{design.photoRatio}%</span>
+                </div>
+                <div className="slider-row">
+                  <input
+                    type="range"
+                    min="28"
+                    max="78"
+                    value={design.photoRatio}
+                    onChange={(e) =>
+                      setDesign((d) => ({ ...d, photoRatio: Number(e.target.value) }))
+                    }
+                  />
+                </div>
+              </div>
+            )}
+
+            {activeTemplate.id !== 'box-label' ? (
+              <div className="grid-2 field">
+                <div>
+                  <div className="field-label">
+                    <span>Text Size</span>
+                    <span className="field-hint">{design.fontScale}%</span>
+                  </div>
+                  <div className="slider-row">
+                    <input
+                      type="range"
+                      min="70"
+                      max="145"
+                      value={design.fontScale}
+                      onChange={(e) =>
+                        setDesign((d) => ({ ...d, fontScale: Number(e.target.value) }))
+                      }
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="field-label">
+                    <span>Padding</span>
+                    <span className="field-hint">{design.padding}%</span>
+                  </div>
+                  <div className="slider-row">
+                    <input
+                      type="range"
+                      min="8"
+                      max="36"
+                      value={design.padding}
+                      onChange={(e) =>
+                        setDesign((d) => ({ ...d, padding: Number(e.target.value) }))
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="field">
+                <div className="field-label">
+                  <span>Individual Text Sizes (px)</span>
+                  <span className="field-hint">Independent of page width/height</span>
+                </div>
+                <div className="text-size-grid">
+                  {TEXT_PARTS_ORDER.map((key) => {
+                    const partBox = mergeBoxLayout(design.boxLayout)[key];
+                    const fs = partBox?.fontSize ?? 14;
+                    return (
+                      <div
+                        key={key}
+                        className={`text-size-row ${selectedPart === key ? 'active' : ''}`}
+                        onClick={() => setSelectedPart(key)}
+                      >
+                        <span className="text-size-label">{BOX_PART_LABELS[key]}</span>
+                        <div className="text-size-stepper">
+                          <button
+                            type="button"
+                            className="step-btn"
+                            aria-label={`Decrease ${BOX_PART_LABELS[key]} size`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleChangePartFontSize(key, fs - 1);
+                            }}
+                          >
+                            −
+                          </button>
+                          <input
+                            type="number"
+                            min="6"
+                            max="72"
+                            step="0.5"
+                            aria-label={`${BOX_PART_LABELS[key]} font size`}
+                            className="text-size-input"
+                            value={fs}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => handleChangePartFontSize(key, e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="step-btn"
+                            aria-label={`Increase ${BOX_PART_LABELS[key]} size`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleChangePartFontSize(key, fs + 1);
+                            }}
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {activeTemplate.id === 'box-label' && (
+              <div className="field">
+                <label className="toggle-row" style={{ cursor: 'pointer' }}>
+                  <span>Outer Border Frame</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(design.showBorderFrame)}
+                    onChange={(e) =>
+                      setDesign((d) => ({ ...d, showBorderFrame: e.target.checked }))
+                    }
+                  />
+                </label>
+              </div>
+            )}
+
+            {activeTemplate.features.layoutVariant && (
+              <div className="field">
+                <div className="toggle-row">
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={design.showBrandBadge}
+                      onChange={(e) =>
+                        setDesign((d) => ({ ...d, showBrandBadge: e.target.checked }))
+                      }
+                    />
+                    Show Brand / Tag Badge
+                  </label>
+                </div>
+                {design.showBrandBadge && (
+                  <input
+                    className="input"
+                    placeholder="e.g. NEW ARRIVAL or Brand Name"
+                    value={design.brandName}
+                    onChange={(e) => setDesign((d) => ({ ...d, brandName: e.target.value }))}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Right Column: Live Preview & Saved Catalog */}
+        <section className="stage-column">
+          <div className="stage-panel">
+            <div className="stage-toolbar">
+              <div className="dim-badge">
+                <Ruler size={14} color="#2563EB" />
+                <span>
+                  Output: {design.width} × {design.height} {design.unit}
+                </span>
+                <span style={{ color: '#94A3B8' }}>•</span>
+                <span style={{ color: '#64748B' }}>
+                  {exportPxW} × {exportPxH} px
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {activeCatalogId && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => handleSaveToCatalog(true)}
+                  >
+                    <Copy size={13} /> Save as Copy
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  onClick={() => handleSaveToCatalog(false)}
+                >
+                  <Check size={13} /> {activeCatalogId ? 'Update Item' : 'Save to Catalog'}
+                </button>
+              </div>
+            </div>
+
+            {activeTemplate.id === 'box-label' && (
+              <div className="arrange-toolbar">
+                <div className="arrange-hint">
+                  <Move size={13} color="#2563EB" />
+                  <span>
+                    {selectedPart
+                      ? `Selected: ${BOX_PART_LABELS[selectedPart] || selectedPart}`
+                      : 'Drag any part anywhere (inside or outside white box, within gray dotted box) or drag corner to resize'}
+                  </span>
+                </div>
+
+                <div className="arrange-actions">
+                  {selectedPart && (
+                    <>
+                      {typeof mergeBoxLayout(design.boxLayout)[selectedPart]?.fontSize === 'number' && (
+                        <div className="text-size-stepper" style={{ marginRight: 4 }}>
+                          <button
+                            type="button"
+                            className="step-btn"
+                            title="Decrease selected text size"
+                            onClick={() =>
+                              handleChangePartFontSize(
+                                selectedPart,
+                                mergeBoxLayout(design.boxLayout)[selectedPart].fontSize - 1
+                              )
+                            }
+                          >
+                            −
+                          </button>
+                          <input
+                            type="number"
+                            min="6"
+                            max="72"
+                            step="0.5"
+                            aria-label="Selected part font size"
+                            className="text-size-input"
+                            value={mergeBoxLayout(design.boxLayout)[selectedPart].fontSize}
+                            onChange={(e) =>
+                              handleChangePartFontSize(selectedPart, e.target.value)
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="step-btn"
+                            title="Increase selected text size"
+                            onClick={() =>
+                              handleChangePartFontSize(
+                                selectedPart,
+                                mergeBoxLayout(design.boxLayout)[selectedPart].fontSize + 1
+                              )
+                            }
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => handleResetSinglePart(selectedPart)}
+                      >
+                        Reset Part
+                      </button>
+                    </>
+                  )}
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(design.snapToGrid)}
+                      onChange={(e) =>
+                        setDesign((d) => ({ ...d, snapToGrid: e.target.checked }))
+                      }
+                    />
+                    Snap
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={handleResetAllPositions}
+                  >
+                    <RotateCcw size={12} /> Reset Layout
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="canvas-viewport">
+              <ProductCardPreview
+                product={product}
+                design={design}
+                interactive
+                onToggleSizeMark={handleToggleSizeMark}
+                selectedPart={selectedPart}
+                onSelectPart={setSelectedPart}
+                onChangeBoxLayout={(nextLayout) =>
+                  setDesign((d) => ({ ...d, boxLayout: nextLayout }))
+                }
+              />
+            </div>
+          </div>
+
+          {/* Saved Product Catalog */}
+          <div className="stage-panel">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <Layers size={16} color="#2563EB" /> Saved Catalog ({catalog.length})
+              </h2>
+              {catalog.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => handlePrint(true)}
+                >
+                  <Printer size={13} /> Print All ({catalog.length})
+                </button>
+              )}
+            </div>
+
+            {catalog.length === 0 ? (
+              <div
+                style={{
+                  padding: '28px 16px',
+                  textAlign: 'center',
+                  color: '#64748B',
+                  fontSize: 13,
+                  border: '1px dashed #cbd5e1',
+                  borderRadius: 12,
+                  background: '#f8fafc',
+                }}
+              >
+                No saved products yet. Fill in your product photo, article, colour, MRP &amp; sizes,
+                then click <strong>Save to Catalog</strong> to build your product list.
+              </div>
+            ) : (
+              <div className="catalog-grid">
+                {catalog.map((item) => (
+                  <div
+                    key={item.id}
+                    className={`catalog-item ${activeCatalogId === item.id ? 'active' : ''}`}
+                  >
+                    <div
+                      className="catalog-thumb"
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => {
+                        setProduct(item);
+                        setActiveCatalogId(item.id);
+                        showToast(`Loaded ${item.article}`);
+                      }}
+                    >
+                      {item.photo ? (
+                        <img src={item.photo} alt={item.article} />
+                      ) : (
+                        <span style={{ fontSize: 12, color: '#94A3B8' }}>No Photo</span>
+                      )}
+                    </div>
+                    <div className="catalog-meta">
+                      <div className="catalog-article">{item.article}</div>
+                      <div className="catalog-sub">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <span
+                            style={{
+                              width: 9,
+                              height: 9,
+                              borderRadius: 99,
+                              background: item.colourHex || '#111827',
+                              border: '1px solid rgba(0,0,0,0.2)',
+                            }}
+                          />
+                          {item.colourName || 'Standard'}
+                        </span>
+                        <strong style={{ color: '#0F172A' }}>
+                          {formatMrp(item.mrp, item.currency || '₹')}
+                        </strong>
+                      </div>
+                      <div className="catalog-sub" style={{ marginTop: 2 }}>
+                        <span>Sizes: {(item.sizes || []).join(', ') || '—'}</span>
+                      </div>
+                    </div>
+                    <div className="catalog-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ flex: 1 }}
+                        onClick={() => {
+                          setProduct(item);
+                          setActiveCatalogId(item.id);
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-soft"
+                        title="Download PNG"
+                        onClick={() => handleDownloadPng(item)}
+                      >
+                        <Download size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-ghost"
+                        title="Delete"
+                        onClick={() => {
+                          setCatalog((prev) => prev.filter((c) => c.id !== item.id));
+                          if (activeCatalogId === item.id) setActiveCatalogId(null);
+                          showToast('Removed from catalog');
+                        }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      </main>
+
+      {/* Print-only output sheet */}
+      <div className="print-only-sheet">
+        {printAllMode && catalog.length > 0 ? (
+          catalog.map((item) => (
+            <ProductCardPreview key={item.id} product={item} design={design} printMode />
+          ))
+        ) : (
+          <ProductCardPreview product={product} design={design} printMode />
+        )}
+      </div>
+      </>
+      )}
+
+      {toast && <div className="toast no-print">{toast}</div>}
+    </div>
+  );
+}
