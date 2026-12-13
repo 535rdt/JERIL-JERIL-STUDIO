@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Download,
+  FileDown,
   Grid,
   ImagePlus,
   LayoutTemplate,
@@ -38,6 +39,7 @@ import {
 import ProductCardPreview, { formatMrp } from './components/ProductCardPreview';
 import SheetGridStudio from './components/SheetGridStudio';
 import { exportProductCardPng } from './canvasExport';
+import { exportCatalogAllPdf, exportSingleCardPdf } from './utils/pdfExport';
 import { DEFAULT_PRINT_SHEET_SETTINGS, SHEET_HEIGHT_IN, SHEET_WIDTH_IN } from './sheetPacker';
 import { getAllTemplates, getTemplateById } from './templates/registry';
 import {
@@ -149,6 +151,7 @@ export default function App() {
   const [customSizeInput, setCustomSizeInput] = useState('');
   const [dragging, setDragging] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [printAllMode, setPrintAllMode] = useState(false);
   const [toast, setToast] = useState('');
   const fileInputRef = useRef(null);
@@ -522,6 +525,33 @@ export default function App() {
     }, 80);
   };
 
+  const handleSaveSinglePdf = async (targetProduct = product) => {
+    setExportingPdf(true);
+    try {
+      await exportSingleCardPdf(targetProduct, design);
+      showToast('Saved label as PDF');
+    } catch (err) {
+      console.error(err);
+      showToast('PDF export failed — check photo format');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handleSaveAllCatalogPdf = async () => {
+    if (catalog.length === 0) return;
+    setExportingPdf(true);
+    try {
+      await exportCatalogAllPdf(catalog, design);
+      showToast(`Saved ${catalog.length} catalog labels as PDF`);
+    } catch (err) {
+      console.error(err);
+      showToast('Catalog PDF export failed');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   const exportPxW = toExportPixels(design.width, design.unit);
   const exportPxH = toExportPixels(design.height, design.unit);
 
@@ -583,9 +613,18 @@ export default function App() {
                 type="button"
                 className="btn"
                 onClick={() => handlePrint(false)}
-                title="Print or Save as PDF at exact custom size"
+                title="Open browser print dialog"
               >
-                <Printer size={15} /> Print / PDF
+                <Printer size={15} /> Print
+              </button>
+              <button
+                type="button"
+                className="btn btn-soft"
+                disabled={exportingPdf}
+                onClick={() => handleSaveSinglePdf(product)}
+                title="Download exact-size PDF file"
+              >
+                <FileDown size={15} /> {exportingPdf ? 'Saving PDF…' : 'Save as PDF'}
               </button>
               <button
                 type="button"
@@ -1745,13 +1784,23 @@ export default function App() {
                 <Layers size={16} color="#2563EB" /> Saved Catalog ({catalog.length})
               </h2>
               {catalog.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => handlePrint(true)}
-                >
-                  <Printer size={13} /> Print All ({catalog.length})
-                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    disabled={exportingPdf}
+                    onClick={handleSaveAllCatalogPdf}
+                  >
+                    <FileDown size={13} /> Save All PDF ({catalog.length})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => handlePrint(true)}
+                  >
+                    <Printer size={13} /> Print All ({catalog.length})
+                  </button>
+                </div>
               )}
             </div>
 

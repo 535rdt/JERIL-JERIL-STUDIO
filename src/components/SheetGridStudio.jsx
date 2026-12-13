@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
+  FileDown,
   FileSpreadsheet,
   Grid,
   ImagePlus,
@@ -22,6 +23,7 @@ import {
   getDesignSizeInches,
   packCommittedBatches,
 } from '../sheetPacker';
+import { exportPrintSheetPdf } from '../utils/pdfExport';
 import { BoxLabelInner } from './BoxLabelPreview';
 import ProductCardPreview from './ProductCardPreview';
 
@@ -150,6 +152,7 @@ export default function SheetGridStudio({
   const [copiesInput, setCopiesInput] = useState(1);
   const [dragging, setDragging] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const photoInputRef = useRef(null);
 
   const fitInfo = useMemo(
@@ -269,6 +272,23 @@ export default function SheetGridStudio({
       showToast('Failed to export sheet PNG');
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleSaveSheetPdf = async () => {
+    if (packResult.placements.length === 0) {
+      showToast('Add at least one item to the sheet first');
+      return;
+    }
+    setExportingPdf(true);
+    try {
+      await exportPrintSheetPdf(packResult, settings);
+      showToast('Saved 11.5×17.5" sheet as PDF');
+    } catch (err) {
+      console.error(err);
+      showToast('Failed to export sheet PDF');
+    } finally {
+      setExportingPdf(false);
     }
   };
 
@@ -773,7 +793,15 @@ export default function SheetGridStudio({
                   disabled={totalPlaced === 0}
                   onClick={onPrintSheet}
                 >
-                  <Printer size={14} /> Print / Save PDF
+                  <Printer size={14} /> Print
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  disabled={totalPlaced === 0 || exportingPdf}
+                  onClick={handleSaveSheetPdf}
+                >
+                  <FileDown size={14} /> {exportingPdf ? 'Saving PDF…' : 'Save as PDF'}
                 </button>
                 <button
                   type="button"
