@@ -20,6 +20,7 @@ import {
   RotateCw,
   Ruler,
   Save,
+  Search,
   Sparkles,
   Trash2,
   Unlock,
@@ -41,6 +42,7 @@ import SheetGridStudio from './components/SheetGridStudio';
 import MfgDateField from './components/MfgDateField';
 import { exportProductCardPng } from './canvasExport';
 import { exportCatalogAllPdf, exportSingleCardPdf } from './utils/pdfExport';
+import { filterCatalogItems } from './utils/catalogFilter';
 import { DEFAULT_PRINT_SHEET_SETTINGS, SHEET_HEIGHT_IN, SHEET_WIDTH_IN } from './sheetPacker';
 import { getAllTemplates, getTemplateById } from './templates/registry';
 import {
@@ -154,12 +156,14 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [printAllMode, setPrintAllMode] = useState(false);
+  const [catalogSearch, setCatalogSearch] = useState('');
   const [toast, setToast] = useState('');
   const fileInputRef = useRef(null);
   const secondaryFileRef = useRef(null);
 
   const templates = getAllTemplates();
   const activeTemplate = getTemplateById(design.templateId);
+  const filteredCatalog = filterCatalogItems(catalog, catalogSearch);
 
   const handleToggleSizeMark = (sizeKey) => {
     setProduct((prev) => {
@@ -1816,8 +1820,50 @@ export default function App() {
                 then click <strong>Save to Catalog</strong> to build your product list.
               </div>
             ) : (
-              <div className="catalog-grid">
-                {catalog.map((item) => (
+              <>
+                <div className="field" style={{ marginBottom: 12 }}>
+                  <div className="search-input-wrap">
+                    <span className="search-input-icon">
+                      <Search size={14} />
+                    </span>
+                    <input
+                      id="saved-catalog-search"
+                      aria-label="Search saved catalog"
+                      className="input search-input"
+                      placeholder="Search saved catalog by article, colour, or MRP..."
+                      value={catalogSearch}
+                      onChange={(e) => setCatalogSearch(e.target.value)}
+                    />
+                    {catalogSearch && (
+                      <button
+                        type="button"
+                        className="search-clear-btn"
+                        aria-label="Clear saved catalog search"
+                        onClick={() => setCatalogSearch('')}
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {filteredCatalog.length === 0 ? (
+                  <div
+                    style={{
+                      padding: '20px 16px',
+                      textAlign: 'center',
+                      color: '#64748B',
+                      fontSize: 13,
+                      border: '1px dashed #cbd5e1',
+                      borderRadius: 12,
+                      background: '#f8fafc',
+                    }}
+                  >
+                    No catalog products match &quot;{catalogSearch}&quot;.
+                  </div>
+                ) : (
+                  <div className="catalog-grid">
+                    {filteredCatalog.map((item) => (
                   <div
                     key={item.id}
                     className={`catalog-item ${activeCatalogId === item.id ? 'active' : ''}`}
@@ -1896,6 +1942,8 @@ export default function App() {
                   </div>
                 ))}
               </div>
+                )}
+              </>
             )}
           </div>
         </section>

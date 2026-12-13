@@ -11,8 +11,10 @@ import {
   Printer,
   RotateCw,
   Scissors,
+  Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { DEFAULT_DESIGN, DEFAULT_PRODUCT, toLogicalPixels } from '../constants';
 import {
@@ -24,6 +26,7 @@ import {
   packCommittedBatches,
 } from '../sheetPacker';
 import { exportPrintSheetPdf } from '../utils/pdfExport';
+import { filterCatalogItems } from '../utils/catalogFilter';
 import { BoxLabelInner } from './BoxLabelPreview';
 import ProductCardPreview from './ProductCardPreview';
 import MfgDateField from './MfgDateField';
@@ -154,7 +157,44 @@ export default function SheetGridStudio({
   const [dragging, setDragging] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [selectedCatalogId, setSelectedCatalogId] = useState('');
   const photoInputRef = useRef(null);
+
+  const filteredCatalog = useMemo(
+    () => filterCatalogItems(catalog, catalogSearch),
+    [catalog, catalogSearch]
+  );
+
+  const handleSelectCatalogItem = (item) => {
+    if (!item) {
+      setSelectedCatalogId('');
+      return;
+    }
+    setSelectedCatalogId(item.id);
+    setDraft((d) => ({
+      ...d,
+      photo: item.photo || d.photo,
+      secondaryPhoto: item.secondaryPhoto || '',
+      brandTitle: item.brandTitle || d.brandTitle,
+      article: item.article || '',
+      colourName: item.colourName || '',
+      mrp: item.mrp || '',
+      manufacturer: item.manufacturer || d.manufacturer,
+      mfgDate: item.mfgDate || d.mfgDate,
+      originText: item.originText || d.originText,
+      sizes: Array.isArray(item.sizes) ? [...item.sizes] : d.sizes,
+      sizeMarks: item.sizeMarks ? { ...item.sizeMarks } : {},
+      currency: item.currency || d.currency,
+      mrpSlashDash: item.mrpSlashDash ?? d.mrpSlashDash,
+      showQr: item.showQr ?? d.showQr,
+      qrCustomText: item.qrCustomText || '',
+      photoFit: item.photoFit || 'contain',
+      photoZoom: item.photoZoom || 1,
+      photoRotate: item.photoRotate || 0,
+    }));
+    showToast(`Filled from catalog: ${item.article}`);
+  };
 
   const fitInfo = useMemo(
     () => computeMaxRemainingCopies(batches, candidateDesign, settings),
@@ -414,28 +454,81 @@ export default function SheetGridStudio({
               </div>
 
               {catalog && catalog.length > 0 && (
-                <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {catalog.slice(0, 6).map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      className="chip-btn"
-                      onClick={() =>
-                        setDraft((d) => ({
-                          ...d,
-                          photo: c.photo,
-                          brandTitle: c.brandTitle || d.brandTitle,
-                          article: c.article || d.article,
-                          colourName: c.colourName || d.colourName,
-                          mrp: c.mrp || d.mrp,
-                          manufacturer: c.manufacturer || d.manufacturer,
-                          mfgDate: c.mfgDate || d.mfgDate,
-                        }))
-                      }
-                    >
-                      Fill: {c.article}
-                    </button>
-                  ))}
+                <div className="catalog-picker-box">
+                  <div className="field-label" style={{ marginBottom: 0 }}>
+                    <span>Select from Catalog</span>
+                    <span className="field-hint">
+                      {filteredCatalog.length} of {catalog.length}
+                    </span>
+                  </div>
+
+                  <div className="search-input-wrap">
+                    <span className="search-input-icon">
+                      <Search size={13} />
+                    </span>
+                    <input
+                      id="sheet-catalog-search"
+                      aria-label="Search catalog"
+                      className="input input-compact search-input"
+                      placeholder="Search by article, colour, brand, MRP..."
+                      value={catalogSearch}
+                      onChange={(e) => setCatalogSearch(e.target.value)}
+                    />
+                    {catalogSearch && (
+                      <button
+                        type="button"
+                        className="search-clear-btn"
+                        aria-label="Clear catalog search"
+                        onClick={() => setCatalogSearch('')}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+
+                  <select
+                    id="sheet-catalog-select"
+                    aria-label="Select from Catalog"
+                    className="select input-compact"
+                    value={
+                      filteredCatalog.some((c) => c.id === selectedCatalogId)
+                        ? selectedCatalogId
+                        : ''
+                    }
+                    onChange={(e) => {
+                      const picked = catalog.find((c) => c.id === e.target.value);
+                      handleSelectCatalogItem(picked);
+                    }}
+                  >
+                    <option value="">
+                      {filteredCatalog.length > 0
+                        ? `— Choose product from catalog (${filteredCatalog.length}) —`
+                        : '— No matching catalog items —'}
+                    </option>
+                    {filteredCatalog.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.article} • {c.colourName || 'STD'} • {c.currency || '₹'}
+                        {c.mrp || '0'}
+                      </option>
+                    ))}
+                  </select>
+
+                  {filteredCatalog.length === 0 ? (
+                    <div className="field-hint">No catalog items match &quot;{catalogSearch}&quot;.</div>
+                  ) : (
+                    <div className="catalog-chips-scroll">
+                      {filteredCatalog.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          className={`chip-btn ${selectedCatalogId === c.id ? 'active' : ''}`}
+                          onClick={() => handleSelectCatalogItem(c)}
+                        >
+                          Fill: {c.article}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
