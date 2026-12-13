@@ -19,7 +19,7 @@ import {
   SHEET_HEIGHT_IN,
   SHEET_WIDTH_IN,
   computeMaxRemainingCopies,
-  exportPrintSheet11x17Png,
+  exportAllPrintSheetPagesPng,
   getDesignSizeInches,
   packCommittedBatches,
 } from '../sheetPacker';
@@ -195,35 +195,30 @@ export default function SheetGridStudio({
 
   const handleAddMultipleFromCatalog = (entries) => {
     if (!entries || entries.length === 0) return;
-    if (fitInfo.maxCopies <= 0) {
-      showToast('No space left on 11.5 × 17.5 in sheet for this design');
+    if (fitInfo.singleSheetMax <= 0) {
+      showToast('Selected design is larger than the 11.5 × 17.5 in sheet');
       return;
     }
-    let remaining = fitInfo.maxCopies;
-    const newBatches = [];
-    for (let i = 0; i < entries.length && remaining > 0; i++) {
-      const { item, copies } = entries[i];
-      const clampedCopies = Math.min(remaining, Math.max(1, Number(copies) || 1));
-      remaining -= clampedCopies;
+    const newBatches = entries.map(({ item, copies }, i) => {
+      const count = Math.max(1, Number(copies) || 1);
       const mapped = mapCatalogItemToProductData(item, draft);
-      newBatches.push({
+      return {
         id: `batch-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
         designName: activeDesignChoice?.name || 'Saved Design',
         designSnapshot: JSON.parse(JSON.stringify(candidateDesign)),
-        copies: clampedCopies,
+        copies: count,
         productData: {
           ...mapped,
           article: mapped.article.trim() || 'ART-01',
           colourName: mapped.colourName.trim() || 'STD',
           mrp: mapped.mrp.trim() || '599',
         },
-      });
-    }
-    if (newBatches.length === 0) return;
+      };
+    });
     const totalAddedCopies = newBatches.reduce((sum, b) => sum + b.copies, 0);
     setBatches((prev) => [...prev, ...newBatches]);
     showToast(
-      `Added ${newBatches.length} catalog ${newBatches.length === 1 ? 'item' : 'items'} (${totalAddedCopies} ${totalAddedCopies === 1 ? 'copy' : 'copies'}) to 11.5×17.5" sheet`
+      `Added ${newBatches.length} catalog ${newBatches.length === 1 ? 'item' : 'items'} (${totalAddedCopies} ${totalAddedCopies === 1 ? 'copy' : 'copies'}) to sheets`
     );
   };
 
@@ -232,16 +227,14 @@ export default function SheetGridStudio({
     [batches, candidateDesign, settings]
   );
 
-  // Clamp copiesInput whenever max remaining copies shrinks
+  // Keep copiesInput valid (>= 1 whenever the label can fit on a single sheet)
   useEffect(() => {
-    if (fitInfo.maxCopies === 0) {
+    if (fitInfo.singleSheetMax === 0) {
       setCopiesInput(0);
     } else if (copiesInput <= 0) {
       setCopiesInput(1);
-    } else if (copiesInput > fitInfo.maxCopies) {
-      setCopiesInput(fitInfo.maxCopies);
     }
-  }, [fitInfo.maxCopies]);
+  }, [fitInfo.singleSheetMax]);
 
   const packResult = useMemo(
     () => packCommittedBatches(batches, settings),
@@ -274,11 +267,11 @@ export default function SheetGridStudio({
   };
 
   const handleAddBatch = () => {
-    if (fitInfo.maxCopies <= 0) {
-      showToast('No space left on 11.5 × 17.5 in sheet for this design');
+    if (fitInfo.singleSheetMax <= 0) {
+      showToast('Selected design is larger than the 11.5 × 17.5 in sheet');
       return;
     }
-    const count = Math.min(fitInfo.maxCopies, Math.max(1, Number(copiesInput) || 1));
+    const count = Math.min(500, Math.max(1, Number(copiesInput) || 1));
     const newBatch = {
       id: `batch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       designName: activeDesignChoice?.name || 'Saved Design',
@@ -292,7 +285,7 @@ export default function SheetGridStudio({
       },
     };
     setBatches((prev) => [...prev, newBatch]);
-    showToast(`Added ${count} ${count === 1 ? 'copy' : 'copies'} to 11.5×17.5" sheet`);
+    showToast(`Added ${count} ${count === 1 ? 'copy' : 'copies'} to 11.5×17.5" sheets`);
   };
 
   const handleUpdateBatchCopies = (batchId, delta) => {
@@ -304,20 +297,8 @@ export default function SheetGridStudio({
       setBatches((prev) => prev.filter((b) => b.id !== batchId));
       return;
     }
-    if (delta > 0) {
-      const otherBatches = batches.filter((b) => b.id !== batchId);
-      const maxForBatch = computeMaxRemainingCopies(
-        otherBatches,
-        target.designSnapshot,
-        settings
-      ).maxCopies;
-      if (nextCopies > maxForBatch) {
-        showToast(`Maximum ${maxForBatch} copies of this design fit with other items`);
-        return;
-      }
-    }
     setBatches((prev) =>
-      prev.map((b) => (b.id === batchId ? { ...b, copies: nextCopies } : b))
+      prev.map((b) => (b.id === batchId ? { ...b, copies: Math.min(500, nextCopies) } : b))
     );
   };
 
@@ -328,17 +309,29 @@ export default function SheetGridStudio({
     }
     setExporting(true);
     try {
-      const blob = await exportPrintSheet11x17Png(packResult, settings);
-      if (!blob) throw new Error('PNG generation failed');
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `print-sheet-11.5x17.5in-${packResult.orientation}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      showToast('Downloaded 11.5×17.5" sheet PNG');
+      const renderedPages = await exportAllPrintSheetPagesPng(packResult, settings);
+      if (!renderedPages || renderedPages.length === 0) {
+        throw new Error('PNG generation failed');
+      }
+      for (let i = 0; i < renderedPages.length; i++) {
+        const pg = renderedPages[i];
+        const url = URL.createObjectURL(pg.blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download =
+          renderedPages.length === 1
+            ? `print-sheet-11.5x17.5in-${pg.orientation}.png`
+            : `print-sheet-11.5x17.5in-sheet-${i + 1}-of-${renderedPages.length}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+      showToast(
+        renderedPages.length === 1
+          ? 'Downloaded 11.5×17.5" sheet PNG'
+          : `Downloaded ${renderedPages.length} sheet PNGs (11.5×17.5")`
+      );
     } catch (err) {
       console.error(err);
       showToast('Failed to export sheet PNG');
@@ -355,7 +348,12 @@ export default function SheetGridStudio({
     setExportingPdf(true);
     try {
       await exportPrintSheetPdf(packResult, settings);
-      showToast('Saved 11.5×17.5" sheet as PDF');
+      const count = packResult.pages?.length || 1;
+      showToast(
+        count > 1
+          ? `Saved ${count} sheets (11.5×17.5") as PDF`
+          : 'Saved 11.5×17.5" sheet as PDF'
+      );
     } catch (err) {
       console.error(err);
       showToast('Failed to export sheet PDF');
@@ -364,12 +362,26 @@ export default function SheetGridStudio({
     }
   };
 
-  // Preview screen dimensions (fit inside max 680x720 px preserving exact 11.5:17.5 ratio)
-  const previewWIn = resolvedOrientation === 'landscape' ? SHEET_HEIGHT_IN : SHEET_WIDTH_IN;
-  const previewHIn = resolvedOrientation === 'landscape' ? SHEET_WIDTH_IN : SHEET_HEIGHT_IN;
-  const pxPerIn = Math.min(680 / previewWIn, 700 / previewHIn);
-  const previewPxW = Math.round(previewWIn * pxPerIn);
-  const previewPxH = Math.round(previewHIn * pxPerIn);
+  // Preview screen dimensions helper for each 11.5:17.5 sheet
+  const getPagePreviewMetrics = (orientation) => {
+    const wIn = orientation === 'landscape' ? SHEET_HEIGHT_IN : SHEET_WIDTH_IN;
+    const hIn = orientation === 'landscape' ? SHEET_WIDTH_IN : SHEET_HEIGHT_IN;
+    const scalePxPerIn = Math.min(680 / wIn, 700 / hIn);
+    return {
+      wIn,
+      hIn,
+      pxPerIn: scalePxPerIn,
+      pxW: Math.round(wIn * scalePxPerIn),
+      pxH: Math.round(hIn * scalePxPerIn),
+    };
+  };
+
+  const pages = packResult.pages || [];
+  const showNextReadySheet = pages.length > 0 && fitInfo.lastPageIsFull && fitInfo.singleSheetMax > 0;
+  const visibleSheetCount = pages.length === 0 ? 1 : pages.length + (showNextReadySheet ? 1 : 0);
+  const setupMetrics = getPagePreviewMetrics(resolvedOrientation);
+  const previewWIn = setupMetrics.wIn;
+  const previewHIn = setupMetrics.hIn;
   const totalPlaced = packResult.placements.length;
 
   return (
@@ -569,14 +581,14 @@ export default function SheetGridStudio({
               />
             </div>
 
-            {/* No. of Copies (capped by remaining fit on 11.5x17.5 in page) */}
+            {/* No. of Copies (fills active sheet & overflows automatically onto new sheets) */}
             <div
               className="field"
               style={{
                 padding: '10px 12px',
                 borderRadius: 10,
-                background: fitInfo.maxCopies > 0 ? '#EFF6FF' : '#FEF2F2',
-                border: `1px solid ${fitInfo.maxCopies > 0 ? '#BFDBFE' : '#FECACA'}`,
+                background: fitInfo.singleSheetMax > 0 ? '#EFF6FF' : '#FEF2F2',
+                border: `1px solid ${fitInfo.singleSheetMax > 0 ? '#BFDBFE' : '#FECACA'}`,
               }}
             >
               <div className="field-label">
@@ -584,11 +596,15 @@ export default function SheetGridStudio({
                 <span
                   className="field-hint"
                   style={{
-                    color: fitInfo.maxCopies > 0 ? '#1D4ED8' : '#DC2626',
+                    color: fitInfo.singleSheetMax > 0 ? '#1D4ED8' : '#DC2626',
                     fontWeight: 700,
                   }}
                 >
-                  Max fit in rest of page: {fitInfo.maxCopies}
+                  {fitInfo.singleSheetMax === 0
+                    ? 'Design larger than 11.5×17.5" sheet'
+                    : fitInfo.lastPageIsFull
+                      ? `Sheet ${fitInfo.activePageNumber - 1} full · Fits Sheet ${fitInfo.activePageNumber}: ${fitInfo.maxCopies}`
+                      : `Fits rest of Sheet ${fitInfo.activePageNumber}: ${fitInfo.maxCopies}`}
                 </span>
               </div>
 
@@ -596,9 +612,9 @@ export default function SheetGridStudio({
                 <input
                   id="sheet-copies-input"
                   type="number"
-                  min={fitInfo.maxCopies > 0 ? 1 : 0}
-                  max={fitInfo.maxCopies}
-                  disabled={fitInfo.maxCopies === 0}
+                  min={fitInfo.singleSheetMax > 0 ? 1 : 0}
+                  max={500}
+                  disabled={fitInfo.singleSheetMax === 0}
                   className="input"
                   value={copiesInput}
                   onChange={(e) => {
@@ -606,7 +622,7 @@ export default function SheetGridStudio({
                     if (Number.isNaN(val)) {
                       setCopiesInput(1);
                     } else {
-                      setCopiesInput(Math.max(0, Math.min(fitInfo.maxCopies, Math.floor(val))));
+                      setCopiesInput(Math.max(0, Math.min(500, Math.floor(val))));
                     }
                   }}
                 />
@@ -616,12 +632,12 @@ export default function SheetGridStudio({
                   disabled={fitInfo.maxCopies === 0}
                   onClick={() => setCopiesInput(fitInfo.maxCopies)}
                 >
-                  Max ({fitInfo.maxCopies})
+                  Fill Sheet {fitInfo.activePageNumber} ({fitInfo.maxCopies})
                 </button>
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={fitInfo.maxCopies === 0 || copiesInput <= 0}
+                  disabled={fitInfo.singleSheetMax === 0 || copiesInput <= 0}
                   onClick={handleAddBatch}
                 >
                   <Plus size={14} /> Add to Sheet
@@ -630,8 +646,14 @@ export default function SheetGridStudio({
 
               {settings.orientationMode === 'auto' && (
                 <div className="field-hint" style={{ marginTop: 6 }}>
-                  Portrait fits {fitInfo.portraitMax} • Landscape fits {fitInfo.landscapeMax}
-                  {fitInfo.maxCopies > 0 && ` (Using ${fitInfo.bestOrientation})`}
+                  Sheet capacity: {fitInfo.portraitMax} portrait / {fitInfo.landscapeMax} landscape (Using{' '}
+                  {fitInfo.bestOrientation})
+                </div>
+              )}
+              {fitInfo.singleSheetMax > 0 && copiesInput > fitInfo.maxCopies && (
+                <div className="field-hint" style={{ marginTop: 4, color: '#1D4ED8', fontWeight: 600 }}>
+                  Fills {fitInfo.maxCopies} on Sheet {fitInfo.activePageNumber} and overflows{' '}
+                  {copiesInput - fitInfo.maxCopies} onto next sheet(s)
                 </div>
               )}
             </div>
@@ -843,7 +865,9 @@ export default function SheetGridStudio({
               <div className="dim-badge">
                 <Maximize2 size={14} color="#2563EB" />
                 <span>
-                  Sheet: {previewWIn} × {previewHIn} in ({resolvedOrientation})
+                  {pages.length > 1
+                    ? `${pages.length} Sheets (${previewWIn} × ${previewHIn} in)`
+                    : `Sheet: ${previewWIn} × ${previewHIn} in (${resolvedOrientation})`}
                 </span>
                 <span style={{ color: '#94A3B8' }}>•</span>
                 <span style={{ color: '#64748B' }}>{totalPlaced} copies placed</span>
@@ -872,74 +896,185 @@ export default function SheetGridStudio({
                   disabled={totalPlaced === 0 || exporting}
                   onClick={handleDownloadSheetPng}
                 >
-                  <Download size={14} /> {exporting ? 'Exporting…' : 'Download 11.5×17.5 PNG'}
+                  <Download size={14} />{' '}
+                  {exporting
+                    ? 'Exporting…'
+                    : pages.length > 1
+                      ? `Download ${pages.length} Sheet PNGs`
+                      : 'Download 11.5×17.5 PNG'}
                 </button>
               </div>
             </div>
 
             <div className="sheet-pages-viewport">
-              <div
-                style={{
-                  width: `${previewPxW}px`,
-                  height: `${previewPxH}px`,
-                  background: '#FFFFFF',
-                  position: 'relative',
-                  border: '1px solid #cbd5e1',
-                  boxShadow: '0 18px 46px rgba(15, 23, 42, 0.16)',
-                  flexShrink: 0,
-                  overflow: 'hidden',
-                }}
-              >
-                {/* Printable margin guide */}
-                {settings.marginIn > 0 && (
+              {pages.length === 0 ? (
+                <div className="sheet-page-wrap">
+                  <div className="sheet-page-label">
+                    Sheet 1 • {setupMetrics.wIn} × {setupMetrics.hIn} in ({resolvedOrientation})
+                  </div>
                   <div
                     style={{
-                      position: 'absolute',
-                      left: `${settings.marginIn * pxPerIn}px`,
-                      top: `${settings.marginIn * pxPerIn}px`,
-                      right: `${settings.marginIn * pxPerIn}px`,
-                      bottom: `${settings.marginIn * pxPerIn}px`,
-                      border: '1px dotted #E2E8F0',
-                      pointerEvents: 'none',
-                    }}
-                  />
-                )}
-
-                {totalPlaced === 0 ? (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      textAlign: 'center',
-                      padding: 32,
-                      color: '#64748B',
+                      width: `${setupMetrics.pxW}px`,
+                      height: `${setupMetrics.pxH}px`,
+                      background: '#FFFFFF',
+                      position: 'relative',
+                      border: '1px solid #cbd5e1',
+                      boxShadow: '0 18px 46px rgba(15, 23, 42, 0.16)',
+                      flexShrink: 0,
+                      overflow: 'hidden',
                     }}
                   >
-                    <Grid size={36} color="#94A3B8" />
-                    <h3 style={{ margin: '10px 0 6px', color: '#0F172A', fontSize: 16 }}>
-                      11.5 × 17.5 inch Print Sheet Ready
-                    </h3>
-                    <p style={{ margin: 0, fontSize: 13, maxWidth: 340, lineHeight: 1.5 }}>
-                      Select a saved design on the left, enter Art Number, Col, MRP, Manufactured
-                      By &amp; Date of Mfg, choose copies (up to {fitInfo.maxCopies} fit), and
-                      click <strong>Add to Sheet</strong>.
-                    </p>
+                    {settings.marginIn > 0 && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: `${settings.marginIn * setupMetrics.pxPerIn}px`,
+                          top: `${settings.marginIn * setupMetrics.pxPerIn}px`,
+                          right: `${settings.marginIn * setupMetrics.pxPerIn}px`,
+                          bottom: `${settings.marginIn * setupMetrics.pxPerIn}px`,
+                          border: '1px dotted #E2E8F0',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    )}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        textAlign: 'center',
+                        padding: 32,
+                        color: '#64748B',
+                      }}
+                    >
+                      <Grid size={36} color="#94A3B8" />
+                      <h3 style={{ margin: '10px 0 6px', color: '#0F172A', fontSize: 16 }}>
+                        11.5 × 17.5 inch Print Sheet Ready
+                      </h3>
+                      <p style={{ margin: 0, fontSize: 13, maxWidth: 340, lineHeight: 1.5 }}>
+                        Select a saved design on the left, enter Art Number, Col, MRP, Manufactured
+                        By &amp; Date of Mfg, choose copies ({fitInfo.maxCopies} fit per sheet), and
+                        click <strong>Add to Sheet</strong>. Extra labels continue automatically on new
+                        sheets.
+                      </p>
+                    </div>
                   </div>
-                ) : (
-                  packResult.placements.map((placed) => (
-                    <PlacedSheetItem
-                      key={placed.uid}
-                      placed={placed}
-                      pxPerIn={pxPerIn}
-                      showCutLines={settings.showCutLines}
-                    />
-                  ))
-                )}
-              </div>
+                </div>
+              ) : (
+                <>
+                  {pages.map((pg, idx) => {
+                    const metrics = getPagePreviewMetrics(pg.orientation);
+                    const isLastPopulated = idx === pages.length - 1;
+                    const sheetFullBadge =
+                      !isLastPopulated || fitInfo.lastPageIsFull ? ' • Full' : '';
+                    return (
+                      <div key={`sheet-page-${pg.pageIndex}`} className="sheet-page-wrap">
+                        <div className="sheet-page-label">
+                          Sheet {idx + 1} of {visibleSheetCount} • {pg.pageWIn} × {pg.pageHIn} in (
+                          {pg.orientation}) • {pg.placements.length}{' '}
+                          {pg.placements.length === 1 ? 'label' : 'labels'}
+                          {sheetFullBadge}
+                        </div>
+                        <div
+                          style={{
+                            width: `${metrics.pxW}px`,
+                            height: `${metrics.pxH}px`,
+                            background: '#FFFFFF',
+                            position: 'relative',
+                            border: '1px solid #cbd5e1',
+                            boxShadow: '0 18px 46px rgba(15, 23, 42, 0.16)',
+                            flexShrink: 0,
+                            overflow: 'hidden',
+                          }}
+                        >
+                          {settings.marginIn > 0 && (
+                            <div
+                              style={{
+                                position: 'absolute',
+                                left: `${settings.marginIn * metrics.pxPerIn}px`,
+                                top: `${settings.marginIn * metrics.pxPerIn}px`,
+                                right: `${settings.marginIn * metrics.pxPerIn}px`,
+                                bottom: `${settings.marginIn * metrics.pxPerIn}px`,
+                                border: '1px dotted #E2E8F0',
+                                pointerEvents: 'none',
+                              }}
+                            />
+                          )}
+                          {pg.placements.map((placed) => (
+                            <PlacedSheetItem
+                              key={placed.uid}
+                              placed={placed}
+                              pxPerIn={metrics.pxPerIn}
+                              showCutLines={settings.showCutLines}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {showNextReadySheet && (
+                    <div key="sheet-next-ready" className="sheet-page-wrap">
+                      <div className="sheet-page-label">
+                        Sheet {pages.length + 1} of {visibleSheetCount} • Ready for next labels (up to{' '}
+                        {fitInfo.singleSheetMax} fit)
+                      </div>
+                      <div
+                        style={{
+                          width: `${setupMetrics.pxW}px`,
+                          height: `${setupMetrics.pxH}px`,
+                          background: '#FFFFFF',
+                          position: 'relative',
+                          border: '2px dashed #93C5FD',
+                          boxShadow: '0 12px 32px rgba(15, 23, 42, 0.08)',
+                          flexShrink: 0,
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {settings.marginIn > 0 && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              left: `${settings.marginIn * setupMetrics.pxPerIn}px`,
+                              top: `${settings.marginIn * setupMetrics.pxPerIn}px`,
+                              right: `${settings.marginIn * setupMetrics.pxPerIn}px`,
+                              bottom: `${settings.marginIn * setupMetrics.pxPerIn}px`,
+                              border: '1px dotted #E2E8F0',
+                              pointerEvents: 'none',
+                            }}
+                          />
+                        )}
+                        <div
+                          style={{
+                            position: 'absolute',
+                            inset: 0,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            textAlign: 'center',
+                            padding: 32,
+                            color: '#475569',
+                          }}
+                        >
+                          <Layers size={34} color="#2563EB" />
+                          <h3 style={{ margin: '10px 0 6px', color: '#0F172A', fontSize: 16 }}>
+                            Sheet {pages.length} Filled — Sheet {pages.length + 1} Ready
+                          </h3>
+                          <p style={{ margin: 0, fontSize: 13, maxWidth: 360, lineHeight: 1.5 }}>
+                            Sheet {pages.length} is full for this design. Add another product or pick
+                            from catalog to fill Sheet {pages.length + 1} (fits up to{' '}
+                            {fitInfo.singleSheetMax} copies).
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           </div>
         </section>
@@ -951,33 +1086,41 @@ export default function SheetGridStudio({
         onClose={() => setCatalogModalOpen(false)}
         catalog={catalog || []}
         maxRemainingCopies={fitInfo.maxCopies}
+        singleSheetMax={fitInfo.singleSheetMax}
+        activePageNumber={fitInfo.activePageNumber}
+        lastPageIsFull={fitInfo.lastPageIsFull}
         designName={activeDesignChoice?.name || 'Current Studio Design'}
         onFillSingle={handleSelectCatalogItem}
         onAddMultiple={handleAddMultipleFromCatalog}
         showToast={showToast}
       />
 
-      {/* Print-only exact 11.5 x 17.5 in page */}
+      {/* Print-only exact 11.5 x 17.5 in pages */}
       <div className="print-only-sheet-pages">
-        <div
-          style={{
-            width: `${packResult.pageWIn}in`,
-            height: `${packResult.pageHIn}in`,
-            position: 'relative',
-            background: '#FFFFFF',
-            overflow: 'hidden',
-          }}
-        >
-          {packResult.placements.map((placed) => (
-            <PlacedSheetItem
-              key={`print-${placed.uid}`}
-              placed={placed}
-              pxPerIn={96}
-              showCutLines={settings.showCutLines}
-              printMode
-            />
-          ))}
-        </div>
+        {pages.map((pg, idx) => (
+          <div
+            key={`print-page-${pg.pageIndex}`}
+            style={{
+              width: `${pg.pageWIn}in`,
+              height: `${pg.pageHIn}in`,
+              position: 'relative',
+              background: '#FFFFFF',
+              overflow: 'hidden',
+              pageBreakAfter: idx < pages.length - 1 ? 'always' : 'auto',
+              breakAfter: idx < pages.length - 1 ? 'page' : 'auto',
+            }}
+          >
+            {pg.placements.map((placed) => (
+              <PlacedSheetItem
+                key={`print-${placed.uid}`}
+                placed={placed}
+                pxPerIn={96}
+                showCutLines={settings.showCutLines}
+                printMode
+              />
+            ))}
+          </div>
+        ))}
       </div>
     </>
   );

@@ -32,14 +32,15 @@ export const DEFAULT_PRINT_SHEET_SETTINGS = {
   showCutLines: true,
 };
 
-function tryPackItems(itemsToPlace, pageW, pageH, marginIn, gapIn, allowRotateLabel, splitPreference) {
+function packPrefixOnSinglePage(items, pageW, pageH, marginIn, gapIn, allowRotateLabel, splitPreference) {
   const usableW = Math.max(0.5, pageW - marginIn * 2);
   const usableH = Math.max(0.5, pageH - marginIn * 2);
 
-  let freeRects = [{ x: marginIn, y: marginIn, w: usableW, h: usableH }];
+  const freeRects = [{ x: marginIn, y: marginIn, w: usableW, h: usableH }];
   const placements = [];
 
-  for (const item of itemsToPlace) {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
     let bestChoice = null;
 
     const orientations = [{ w: item.wIn, h: item.hIn, rotated: false }];
@@ -51,7 +52,6 @@ function tryPackItems(itemsToPlace, pageW, pageH, marginIn, gapIn, allowRotateLa
       const fr = freeRects[rIdx];
       for (const ori of orientations) {
         if (ori.w <= fr.w + 1e-6 && ori.h <= fr.h + 1e-6) {
-          // Top-left preference (min y, then min x), slight bonus for tighter fit
           const score = fr.y * 1000 + fr.x * 10 + (ori.rotated ? 0.5 : 0);
           if (!bestChoice || score < bestChoice.score) {
             bestChoice = { rIdx, fr, ori, score };
@@ -61,7 +61,7 @@ function tryPackItems(itemsToPlace, pageW, pageH, marginIn, gapIn, allowRotateLa
     }
 
     if (!bestChoice) {
-      return { placedAll: false, placements, freeRects };
+      return { placedAll: false, placedCount: placements.length, placements, freeRects };
     }
 
     const { rIdx, fr, ori } = bestChoice;
@@ -74,7 +74,6 @@ function tryPackItems(itemsToPlace, pageW, pageH, marginIn, gapIn, allowRotateLa
       rotated: ori.rotated,
     });
 
-    // Guillotine split of the chosen freeRect (accounting for gapIn between labels)
     freeRects.splice(rIdx, 1);
     const remW = fr.w - ori.w - gapIn;
     const remH = fr.h - ori.h - gapIn;
@@ -86,21 +85,19 @@ function tryPackItems(itemsToPlace, pageW, pageH, marginIn, gapIn, allowRotateLa
     };
 
     if (splitPreference === 'horizontal') {
-      // Right remainder has height = ori.h; Bottom remainder spans full fr.w
       addRect(fr.x + ori.w + gapIn, fr.y, remW, ori.h);
       addRect(fr.x, fr.y + ori.h + gapIn, fr.w, remH);
     } else {
-      // Right remainder spans full fr.h; Bottom remainder has width = ori.w
       addRect(fr.x + ori.w + gapIn, fr.y, remW, fr.h);
       addRect(fr.x, fr.y + ori.h + gapIn, ori.w, remH);
     }
   }
 
-  return { placedAll: true, placements, freeRects };
+  return { placedAll: true, placedCount: placements.length, placements, freeRects };
 }
 
 function packForDimensions(items, pageW, pageH, settings) {
-  const resH = tryPackItems(
+  const resH = packPrefixOnSinglePage(
     items,
     pageW,
     pageH,
@@ -111,7 +108,7 @@ function packForDimensions(items, pageW, pageH, settings) {
   );
   if (resH.placedAll) return resH;
 
-  const resV = tryPackItems(
+  const resV = packPrefixOnSinglePage(
     items,
     pageW,
     pageH,
@@ -122,7 +119,56 @@ function packForDimensions(items, pageW, pageH, settings) {
   );
   if (resV.placedAll) return resV;
 
-  return resH.placements.length >= resV.placements.length ? resH : resV;
+  return resH.placedCount >= resV.placedCount ? resH : resV;
+}
+
+function countBlankSheetCapacity(itemDim, pageW, pageH, settings) {
+  const { wIn, hIn } = itemDim;
+  const maxTheoretical = Math.min(
+    200,
+    Math.floor((pageW * pageH) / Math.max(0.2, wIn * hIn)) + 2
+  );
+  const testList = Array.from({ length: maxTheoretical }, () => ({ wIn, hIn }));
+  return packForDimensions(testList, pageW, pageH, settings).placedCount;
+}
+
+function packSinglePageAuto(items, settings) {
+  if (settings.orientationMode === 'portrait') {
+    const res = packForDimensions(items, SHEET_WIDTH_IN, SHEET_HEIGHT_IN, settings);
+    return { ...res, orientation: 'portrait', pageWIn: SHEET_WIDTH_IN, pageHIn: SHEET_HEIGHT_IN };
+  }
+
+  if (settings.orientationMode === 'landscape') {
+    const res = packForDimensions(items, SHEET_HEIGHT_IN, SHEET_WIDTH_IN, settings);
+    return { ...res, orientation: 'landscape', pageWIn: SHEET_HEIGHT_IN, pageHIn: SHEET_WIDTH_IN };
+  }
+
+  const pRes = packForDimensions(items, SHEET_WIDTH_IN, SHEET_HEIGHT_IN, settings);
+  const lRes = packForDimensions(items, SHEET_HEIGHT_IN, SHEET_WIDTH_IN, settings);
+
+  if (lRes.placedCount > pRes.placedCount) {
+    return { ...lRes, orientation: 'landscape', pageWIn: SHEET_HEIGHT_IN, pageHIn: SHEET_WIDTH_IN };
+  }
+  if (pRes.placedCount > lRes.placedCount) {
+    return { ...pRes, orientation: 'portrait', pageWIn: SHEET_WIDTH_IN, pageHIn: SHEET_HEIGHT_IN };
+  }
+
+  // Tie-breaker when both fit the same number (e.g. both fit all remaining items):
+  // choose whichever orientation gives more capacity for the leading item shape.
+  if (items.length > 0) {
+    const pCap = countBlankSheetCapacity(items[0], SHEET_WIDTH_IN, SHEET_HEIGHT_IN, settings);
+    const lCap = countBlankSheetCapacity(items[0], SHEET_HEIGHT_IN, SHEET_WIDTH_IN, settings);
+    if (lCap > pCap) {
+      return {
+        ...lRes,
+        orientation: 'landscape',
+        pageWIn: SHEET_HEIGHT_IN,
+        pageHIn: SHEET_WIDTH_IN,
+      };
+    }
+  }
+
+  return { ...pRes, orientation: 'portrait', pageWIn: SHEET_WIDTH_IN, pageHIn: SHEET_HEIGHT_IN };
 }
 
 /**
@@ -148,44 +194,66 @@ export function expandBatchesToItems(batches) {
 }
 
 /**
- * Packs all committed batches onto the 11.5 x 17.5 inch page.
- * If orientationMode === 'auto', picks Portrait or Landscape depending on which fits all
- * (or maximizes placed items).
+ * Packs all committed batches across as many 11.5 x 17.5 inch pages as needed.
+ * Automatically spawns new pages whenever the current sheet fills up.
  */
 export function packCommittedBatches(batches, settings) {
-  const items = expandBatchesToItems(batches);
-
-  if (settings.orientationMode === 'portrait') {
-    const res = packForDimensions(items, SHEET_WIDTH_IN, SHEET_HEIGHT_IN, settings);
-    return { ...res, orientation: 'portrait', pageWIn: SHEET_WIDTH_IN, pageHIn: SHEET_HEIGHT_IN };
+  const allItems = expandBatchesToItems(batches);
+  if (allItems.length === 0) {
+    return {
+      placedAll: true,
+      pages: [],
+      placements: [],
+      orientation: settings.orientationMode === 'landscape' ? 'landscape' : 'portrait',
+      pageWIn: settings.orientationMode === 'landscape' ? SHEET_HEIGHT_IN : SHEET_WIDTH_IN,
+      pageHIn: settings.orientationMode === 'landscape' ? SHEET_WIDTH_IN : SHEET_HEIGHT_IN,
+    };
   }
 
-  if (settings.orientationMode === 'landscape') {
-    const res = packForDimensions(items, SHEET_HEIGHT_IN, SHEET_WIDTH_IN, settings);
-    return { ...res, orientation: 'landscape', pageWIn: SHEET_HEIGHT_IN, pageHIn: SHEET_WIDTH_IN };
+  const pages = [];
+  let cursor = 0;
+  let guard = 0;
+
+  while (cursor < allItems.length && guard < 100) {
+    guard += 1;
+    const remaining = allItems.slice(cursor);
+    const packed = packSinglePageAuto(remaining, settings);
+    if (packed.placedCount === 0) {
+      // Single item is larger than page bounds; stop safely to avoid infinite loop
+      break;
+    }
+    const pagePlacements = packed.placements.map((p) => ({
+      ...p,
+      pageIndex: pages.length,
+    }));
+    pages.push({
+      pageIndex: pages.length,
+      orientation: packed.orientation,
+      pageWIn: packed.pageWIn,
+      pageHIn: packed.pageHIn,
+      placements: pagePlacements,
+      itemsUsed: remaining.slice(0, packed.placedCount),
+    });
+    cursor += packed.placedCount;
   }
 
-  const pRes = packForDimensions(items, SHEET_WIDTH_IN, SHEET_HEIGHT_IN, settings);
-  const lRes = packForDimensions(items, SHEET_HEIGHT_IN, SHEET_WIDTH_IN, settings);
+  const firstPage = pages[0] || {
+    orientation: settings.orientationMode === 'landscape' ? 'landscape' : 'portrait',
+    pageWIn: settings.orientationMode === 'landscape' ? SHEET_HEIGHT_IN : SHEET_WIDTH_IN,
+    pageHIn: settings.orientationMode === 'landscape' ? SHEET_WIDTH_IN : SHEET_HEIGHT_IN,
+  };
 
-  if (pRes.placedAll && !lRes.placedAll) {
-    return { ...pRes, orientation: 'portrait', pageWIn: SHEET_WIDTH_IN, pageHIn: SHEET_HEIGHT_IN };
-  }
-  if (lRes.placedAll && !pRes.placedAll) {
-    return { ...lRes, orientation: 'landscape', pageWIn: SHEET_HEIGHT_IN, pageHIn: SHEET_WIDTH_IN };
-  }
-  if (lRes.placements.length > pRes.placements.length) {
-    return { ...lRes, orientation: 'landscape', pageWIn: SHEET_HEIGHT_IN, pageHIn: SHEET_WIDTH_IN };
-  }
-  return { ...pRes, orientation: 'portrait', pageWIn: SHEET_WIDTH_IN, pageHIn: SHEET_HEIGHT_IN };
+  return {
+    placedAll: cursor >= allItems.length,
+    pages,
+    placements: pages.flatMap((pg) => pg.placements),
+    orientation: firstPage.orientation,
+    pageWIn: firstPage.pageWIn,
+    pageHIn: firstPage.pageHIn,
+  };
 }
 
-/**
- * Computes the MAXIMUM number of copies of `candidateDesign` that can fit in the
- * REST of the 11.5 x 17.5 inch page after all `existingBatches` are placed.
- */
-export function computeMaxRemainingCopies(existingBatches, candidateDesign, settings) {
-  const existingItems = expandBatchesToItems(existingBatches);
+function computeRestFitOnItems(existingItems, candidateDesign, settings) {
   const { wIn, hIn } = getDesignSizeInches(candidateDesign);
 
   const countFitForPage = (pageW, pageH) => {
@@ -194,11 +262,9 @@ export function computeMaxRemainingCopies(existingBatches, candidateDesign, sett
       Math.floor((pageW * pageH) / Math.max(0.2, wIn * hIn)) + 2
     );
 
-    // Test both split preferences and keep max fitted candidate copies
     let best = 0;
     for (const split of ['horizontal', 'vertical']) {
-      // First place existing items
-      const base = tryPackItems(
+      const base = packPrefixOnSinglePage(
         existingItems,
         pageW,
         pageH,
@@ -209,12 +275,11 @@ export function computeMaxRemainingCopies(existingBatches, candidateDesign, sett
       );
       if (!base.placedAll) continue;
 
-      // Binary or incremental search on remaining freeRects (fast & exact!)
       let placedExtra = 0;
       const testList = [];
       for (let k = 1; k <= maxTheoretical; k++) {
         testList.push({ wIn, hIn });
-        const full = tryPackItems(
+        const full = packPrefixOnSinglePage(
           [...existingItems, ...testList],
           pageW,
           pageH,
@@ -264,12 +329,50 @@ export function computeMaxRemainingCopies(existingBatches, candidateDesign, sett
 }
 
 /**
- * Exports the entire 11.5 x 17.5 inch sheet at 200 DPI as a crisp PNG.
+ * Computes capacity on a blank 11.5x17.5" sheet AND remaining capacity on the active last sheet.
+ * When the last sheet has 0 remaining space for `candidateDesign`, a new sheet is ready automatically.
  */
-export async function exportPrintSheet11x17Png(packResult, settings) {
+export function computeMaxRemainingCopies(existingBatches, candidateDesign, settings) {
+  const blankFit = computeRestFitOnItems([], candidateDesign, settings);
+  const packed = packCommittedBatches(existingBatches, settings);
+
+  if (packed.pages.length === 0) {
+    return {
+      ...blankFit,
+      singleSheetMax: blankFit.maxCopies,
+      activePageNumber: 1,
+      lastPageIsFull: false,
+    };
+  }
+
+  const lastPage = packed.pages[packed.pages.length - 1];
+  const lastPageFit = computeRestFitOnItems(lastPage.itemsUsed, candidateDesign, settings);
+
+  if (lastPageFit.maxCopies > 0) {
+    return {
+      ...lastPageFit,
+      singleSheetMax: blankFit.maxCopies,
+      activePageNumber: packed.pages.length,
+      lastPageIsFull: false,
+    };
+  }
+
+  // Last sheet is full for this design -> a fresh sheet is ready next!
+  return {
+    ...blankFit,
+    singleSheetMax: blankFit.maxCopies,
+    activePageNumber: packed.pages.length + 1,
+    lastPageIsFull: true,
+  };
+}
+
+/**
+ * Renders a single 11.5 x 17.5 inch page object at 200 DPI as a crisp PNG Blob.
+ */
+export async function exportSinglePrintSheetPagePng(page, settings) {
   const DPI = 200;
-  const pxW = Math.round(packResult.pageWIn * DPI);
-  const pxH = Math.round(packResult.pageHIn * DPI);
+  const pxW = Math.round(page.pageWIn * DPI);
+  const pxH = Math.round(page.pageHIn * DPI);
 
   const canvas = document.createElement('canvas');
   canvas.width = pxW;
@@ -279,7 +382,7 @@ export async function exportPrintSheet11x17Png(packResult, settings) {
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, pxW, pxH);
 
-  for (const placed of packResult.placements) {
+  for (const placed of page.placements) {
     const d = placed.designSnapshot || DEFAULT_DESIGN;
     const p = { ...DEFAULT_PRODUCT, ...placed.productData };
     const logicalW = toLogicalPixels(d.width, d.unit);
@@ -307,7 +410,6 @@ export async function exportPrintSheet11x17Png(packResult, settings) {
     if (d.templateId === 'box-label') {
       await drawBoxLabelOnCanvas(ctx, p, d, logicalW, logicalH, false);
     } else {
-      // Fallback via full PNG render for non-box-label templates
       const { blob } = await exportProductCardPng(p, d);
       if (blob) {
         const url = URL.createObjectURL(blob);
@@ -336,4 +438,42 @@ export async function exportPrintSheet11x17Png(packResult, settings) {
   return new Promise((resolve) => {
     canvas.toBlob((blob) => resolve(blob), 'image/png');
   });
+}
+
+/**
+ * Exports all packed 11.5 x 17.5 inch pages as an array of { pageIndex, orientation, blob }.
+ */
+export async function exportAllPrintSheetPagesPng(packResult, settings) {
+  const pages =
+    packResult.pages && packResult.pages.length > 0
+      ? packResult.pages
+      : [
+          {
+            pageIndex: 0,
+            orientation: packResult.orientation,
+            pageWIn: packResult.pageWIn,
+            pageHIn: packResult.pageHIn,
+            placements: packResult.placements || [],
+          },
+        ];
+
+  const results = [];
+  for (const page of pages) {
+    const blob = await exportSinglePrintSheetPagePng(page, settings);
+    if (blob) {
+      results.push({
+        pageIndex: page.pageIndex,
+        orientation: page.orientation,
+        pageWIn: page.pageWIn,
+        pageHIn: page.pageHIn,
+        blob,
+      });
+    }
+  }
+  return results;
+}
+
+export async function exportPrintSheet11x17Png(packResult, settings) {
+  const pages = await exportAllPrintSheetPagesPng(packResult, settings);
+  return pages[0]?.blob || null;
 }

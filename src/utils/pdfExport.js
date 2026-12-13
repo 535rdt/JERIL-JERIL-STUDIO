@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { exportProductCardPng } from '../canvasExport';
-import { exportPrintSheet11x17Png, toInches } from '../sheetPacker';
+import { exportAllPrintSheetPagesPng, toInches } from '../sheetPacker';
 
 function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
@@ -72,23 +72,35 @@ export async function exportCatalogAllPdf(catalogItems, design) {
 }
 
 export async function exportPrintSheetPdf(packResult, settings) {
-  const blob = await exportPrintSheet11x17Png(packResult, settings);
-  if (!blob) throw new Error('Could not render 11.5×17.5 sheet for PDF');
+  const renderedPages = await exportAllPrintSheetPagesPng(packResult, settings);
+  if (!renderedPages || renderedPages.length === 0) {
+    throw new Error('Could not render 11.5×17.5 sheet for PDF');
+  }
 
-  const dataUrl = await blobToDataUrl(blob);
-  const wIn = packResult.pageWIn;
-  const hIn = packResult.pageHIn;
-  const orientation = wIn > hIn ? 'landscape' : 'portrait';
+  const first = renderedPages[0];
+  const firstOrientation = first.pageWIn > first.pageHIn ? 'landscape' : 'portrait';
 
   const pdf = new jsPDF({
-    orientation,
+    orientation: firstOrientation,
     unit: 'in',
-    format: [wIn, hIn],
+    format: [first.pageWIn, first.pageHIn],
     compress: true,
   });
 
-  pdf.addImage(dataUrl, 'PNG', 0, 0, wIn, hIn, undefined, 'FAST');
-  const fileName = `print-sheet-11.5x17.5in-${packResult.orientation}.pdf`;
+  for (let i = 0; i < renderedPages.length; i++) {
+    const pg = renderedPages[i];
+    const pgOrientation = pg.pageWIn > pg.pageHIn ? 'landscape' : 'portrait';
+    if (i > 0) {
+      pdf.addPage([pg.pageWIn, pg.pageHIn], pgOrientation);
+    }
+    const dataUrl = await blobToDataUrl(pg.blob);
+    pdf.addImage(dataUrl, 'PNG', 0, 0, pg.pageWIn, pg.pageHIn, undefined, 'FAST');
+  }
+
+  const fileName =
+    renderedPages.length > 1
+      ? `print-sheets-${renderedPages.length}pages-11.5x17.5in.pdf`
+      : `print-sheet-11.5x17.5in-${first.orientation}.pdf`;
   pdf.save(fileName);
   return fileName;
 }

@@ -8,13 +8,16 @@ export default function CatalogPickerModal({
   onClose,
   catalog,
   maxRemainingCopies,
+  singleSheetMax,
+  activePageNumber = 1,
+  lastPageIsFull = false,
   designName,
   onFillSingle,
   onAddMultiple,
   showToast,
 }) {
   const [searchQuery, setSearchQuery] = useState('');
-  // Ordered map-like array: [{ id, copies }]
+  // Ordered array: [{ id, copies }]
   const [selections, setSelections] = useState([]);
 
   // Reset search & selections whenever modal opens
@@ -55,19 +58,16 @@ export default function CatalogPickerModal({
 
   if (!isOpen) return null;
 
-  const remainingSlots = Math.max(0, maxRemainingCopies - totalSelectedCopies);
+  const canFitOnSheet = (singleSheetMax ?? maxRemainingCopies) > 0;
+  const effectiveSheetCap = Math.max(1, singleSheetMax || maxRemainingCopies || 1);
 
   const toggleItem = (item) => {
     if (selectionMap.has(item.id)) {
       setSelections((prev) => prev.filter((s) => s.id !== item.id));
       return;
     }
-    if (remainingSlots <= 0) {
-      showToast(
-        maxRemainingCopies === 0
-          ? 'Sheet has no remaining space for this design'
-          : `Max ${maxRemainingCopies} total copies fit in the rest of the sheet`
-      );
+    if (!canFitOnSheet) {
+      showToast('Selected design is larger than the 11.5 × 17.5 in sheet');
       return;
     }
     setSelections((prev) => [...prev, { id: item.id, copies: 1 }]);
@@ -77,44 +77,29 @@ export default function CatalogPickerModal({
     setSelections((prev) =>
       prev.map((entry) => {
         if (entry.id !== itemId) return entry;
-        if (delta > 0 && remainingSlots <= 0) {
-          showToast(`Max ${maxRemainingCopies} total copies fit in the rest of the sheet`);
-          return entry;
-        }
-        const nextCopies = Math.max(1, entry.copies + delta);
+        const nextCopies = Math.min(200, Math.max(1, entry.copies + delta));
         return { ...entry, copies: nextCopies };
       })
     );
   };
 
   const handleSelectAllFiltered = () => {
-    if (maxRemainingCopies <= 0) {
-      showToast('No remaining slots on the 11.5×17.5" sheet for this design');
-      return;
-    }
-    let slotsLeft = maxRemainingCopies - totalSelectedCopies;
-    if (slotsLeft <= 0) {
-      showToast(`All ${maxRemainingCopies} available slots are already selected`);
+    if (!canFitOnSheet) {
+      showToast('Selected design is larger than the 11.5 × 17.5 in sheet');
       return;
     }
     const existingIds = new Set(selections.map((s) => s.id));
     const additions = [];
     for (const item of filteredCatalog) {
-      if (existingIds.has(item.id)) continue;
-      if (slotsLeft <= 0) break;
-      additions.push({ id: item.id, copies: 1 });
-      slotsLeft -= 1;
+      if (!existingIds.has(item.id)) {
+        additions.push({ id: item.id, copies: 1 });
+      }
     }
     if (additions.length === 0) {
       showToast('All visible products are already selected');
       return;
     }
     setSelections((prev) => [...prev, ...additions]);
-    if (additions.length < filteredCatalog.filter((i) => !existingIds.has(i.id)).length) {
-      showToast(
-        `Selected ${additions.length} more products (sheet capacity limit of ${maxRemainingCopies} reached)`
-      );
-    }
   };
 
   const selectedEntriesWithItems = selections
@@ -124,8 +109,12 @@ export default function CatalogPickerModal({
     })
     .filter(Boolean);
 
+  const overflowAfterActive = Math.max(0, totalSelectedCopies - maxRemainingCopies);
+  const extraSheetsNeeded =
+    overflowAfterActive > 0 ? Math.ceil(overflowAfterActive / effectiveSheetCap) : 0;
+
   const handleConfirmAdd = () => {
-    if (selectedEntriesWithItems.length === 0) return;
+    if (selectedEntriesWithItems.length === 0 || !canFitOnSheet) return;
     onAddMultiple(selectedEntriesWithItems);
     onClose();
   };
@@ -154,10 +143,20 @@ export default function CatalogPickerModal({
               <Layers size={18} color="#2563EB" /> Select Products from Catalog
             </h3>
             <div className="catalog-modal-subtitle">
-              Design: <strong>{designName}</strong> • Remaining capacity on 11.5×17.5&quot; sheet:{' '}
-              <strong style={{ color: maxRemainingCopies > 0 ? '#1D4ED8' : '#DC2626' }}>
-                {maxRemainingCopies} {maxRemainingCopies === 1 ? 'copy' : 'copies'}
-              </strong>
+              Design: <strong>{designName}</strong> •{' '}
+              {!canFitOnSheet ? (
+                <strong style={{ color: '#DC2626' }}>Design exceeds 11.5×17.5&quot; sheet</strong>
+              ) : (
+                <>
+                  {lastPageIsFull
+                    ? `Sheet ${activePageNumber - 1} full — filling Sheet ${activePageNumber} (`
+                    : `Filling Sheet ${activePageNumber} (`}
+                  <strong style={{ color: '#1D4ED8' }}>
+                    {maxRemainingCopies} {maxRemainingCopies === 1 ? 'copy' : 'copies'} fit
+                  </strong>
+                  {') • Extra items auto-continue on new sheets'}
+                </>
+              )}
             </div>
           </div>
           <button
@@ -204,7 +203,7 @@ export default function CatalogPickerModal({
             <button
               type="button"
               className="btn btn-sm"
-              disabled={filteredCatalog.length === 0 || maxRemainingCopies === 0}
+              disabled={filteredCatalog.length === 0 || !canFitOnSheet}
               onClick={handleSelectAllFiltered}
             >
               Select All
@@ -320,7 +319,6 @@ export default function CatalogPickerModal({
                             type="button"
                             className="step-btn"
                             aria-label={`Increase copies for ${item.article}`}
-                            disabled={remainingSlots <= 0}
                             onClick={() => adjustCopies(item.id, 1)}
                           >
                             +
@@ -338,15 +336,20 @@ export default function CatalogPickerModal({
         {/* Footer */}
         <div className="catalog-modal-footer">
           <div className="catalog-modal-summary">
-            {maxRemainingCopies === 0 ? (
+            {!canFitOnSheet ? (
               <span style={{ color: '#DC2626', fontWeight: 700 }}>
-                Sheet full for this design (0 slots left). Remove items to add more.
+                Selected design does not fit on 11.5×17.5&quot; sheet.
               </span>
             ) : (
               <span>
                 Selected: <strong>{selectedEntriesWithItems.length}</strong>{' '}
                 {selectedEntriesWithItems.length === 1 ? 'product' : 'products'} •{' '}
-                <strong>{totalSelectedCopies}</strong> of {maxRemainingCopies} available copies used
+                <strong>{totalSelectedCopies}</strong>{' '}
+                {totalSelectedCopies === 1 ? 'copy' : 'copies'}
+                {totalSelectedCopies > 0 &&
+                  (extraSheetsNeeded > 0
+                    ? ` (fills Sheet ${activePageNumber} + adds ${extraSheetsNeeded} new ${extraSheetsNeeded === 1 ? 'sheet' : 'sheets'})`
+                    : ` (fits on Sheet ${activePageNumber})`)}
               </span>
             )}
           </div>
@@ -364,7 +367,7 @@ export default function CatalogPickerModal({
               type="button"
               id="catalog-modal-confirm-btn"
               className="btn btn-primary"
-              disabled={selectedEntriesWithItems.length === 0 || maxRemainingCopies === 0}
+              disabled={selectedEntriesWithItems.length === 0 || !canFitOnSheet}
               onClick={handleConfirmAdd}
             >
               <Plus size={14} /> Add to Sheet (
