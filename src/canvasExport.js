@@ -2,7 +2,7 @@ import { CARD_THEMES, toExportPixels, toLogicalPixels } from './constants';
 import { formatMrp } from './components/ProductCardPreview';
 import { formatBoxMrp } from './components/BoxLabelPreview';
 import { buildDefaultQrPayload, generateQrDataUrl } from './utils/qrHelper';
-import { mergeBoxLayout } from './templates/boxLayoutDefaults';
+import { mergeBoxLayout, resolveCustomElementText } from './templates/boxLayoutDefaults';
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -437,51 +437,76 @@ export async function drawBoxLabelOnCanvas(ctx, product, design, logicalW, logic
     h: box.h,
   });
 
-  // White background & clip to white label boundary (anything outside on gray board stays unprinted)
+  const cardBgColor = design.cardBgColor || '#FFFFFF';
+  const frameRadius = Math.max(0, Number(design.frameRadius) || 0);
+
+  // Card background & clip to card boundary (anything outside on gray board stays unprinted)
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, 0, logicalW, logicalH);
+  if (frameRadius > 0) {
+    drawRoundedRect(ctx, 0, 0, logicalW, logicalH, frameRadius);
+  } else {
+    ctx.beginPath();
+    ctx.rect(0, 0, logicalW, logicalH);
+  }
   ctx.clip();
 
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = cardBgColor;
   ctx.fillRect(0, 0, logicalW, logicalH);
 
   if (fitToCell) {
-    const scale = Math.min(logicalW / 529, logicalH / 359);
+    const scale = Math.min(logicalW / 529, logicalH / 265);
     const offsetX = (logicalW - 529 * scale) / 2;
-    const offsetY = (logicalH - 359 * scale) / 2;
+    const offsetY = (logicalH - 265 * scale) / 2;
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
   }
 
-  const mainImg = await loadImage(product.photo);
-  const secImg = product.secondaryPhoto ? await loadImage(product.secondaryPhoto) : null;
+  const drawBoxBg = (box, r) => {
+    if (box.bgColor && box.bgColor !== 'transparent') {
+      ctx.fillStyle = box.bgColor;
+      if (box.borderRadius > 0) {
+        drawRoundedRect(ctx, r.x, r.y, r.w, r.h, box.borderRadius);
+        ctx.fill();
+      } else {
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+      }
+    }
+  };
+
+  const mainImg = layout.photo?.visible !== false ? await loadImage(product.photo) : null;
+  const secImg =
+    product.secondaryPhoto && layout.secondaryPhoto?.visible !== false
+      ? await loadImage(product.secondaryPhoto)
+      : null;
   let qrImg = null;
-  if (product.showQr) {
+  if (product.showQr && layout.qr?.visible !== false) {
     const qrPayload = product.qrCustomText?.trim() || buildDefaultQrPayload(product);
     const qrUrl = await generateQrDataUrl(qrPayload, 260);
     qrImg = await loadImage(qrUrl);
   }
 
   // 1. Brand Title
-  if (product.brandTitle?.trim()) {
+  if (product.brandTitle?.trim() && layout.brandTitle?.visible !== false) {
     const r = toRect(layout.brandTitle);
+    drawBoxBg(layout.brandTitle, r);
     const fs = layout.brandTitle.fontSize || 28;
-    ctx.fillStyle = '#0B0F19';
+    const align = layout.brandTitle.align || 'left';
+    ctx.fillStyle = layout.brandTitle.color || '#0B0F19';
     ctx.font = `800 ${fs}px "Plus Jakarta Sans", Arial, sans-serif`;
-    ctx.textAlign = 'left';
+    ctx.textAlign = align;
     ctx.textBaseline = 'middle';
-    ctx.fillText(product.brandTitle.trim().toUpperCase(), r.x, r.y + r.h / 2, r.w);
+    const tx = align === 'center' ? r.x + r.w / 2 : align === 'right' ? r.x + r.w : r.x;
+    ctx.fillText(product.brandTitle.trim().toUpperCase(), tx, r.y + r.h / 2, r.w);
   }
 
   // 2. Main Photo
-  if (mainImg) {
+  if (mainImg && layout.photo?.visible !== false) {
     const r = toRect(layout.photo);
     drawPhotoInBox(
       ctx,
       mainImg,
       r,
-      '#FFFFFF',
+      layout.photo.bgColor && layout.photo.bgColor !== 'transparent' ? layout.photo.bgColor : cardBgColor,
       product.photoFit || 'contain',
       product.photoZoom || 1,
       product.photoRotate || 0,
@@ -493,8 +518,9 @@ export async function drawBoxLabelOnCanvas(ctx, product, design, logicalW, logic
   }
 
   // 3. Secondary Side Photo
-  if (secImg) {
+  if (secImg && layout.secondaryPhoto?.visible !== false) {
     const r = toRect(layout.secondaryPhoto);
+    drawBoxBg(layout.secondaryPhoto, r);
     const iw = secImg.naturalWidth || 100;
     const ih = secImg.naturalHeight || 100;
     const sc = Math.min(r.w / iw, r.h / ih);
@@ -510,13 +536,15 @@ export async function drawBoxLabelOnCanvas(ctx, product, design, logicalW, logic
 
   for (const item of kvItems) {
     const box = layout[item.key];
+    if (!box || box.visible === false) continue;
     const r = toRect(box);
+    drawBoxBg(box, r);
     const fs = box.fontSize || (item.isMrp ? 19 : 17);
     const lblSize = item.isMrp ? Math.max(8, fs * 0.9) : fs;
     const labelColW = item.isMrp ? Math.round(fs * 3.1) : Math.round(fs * 5.2);
     const colonColW = item.isMrp ? Math.round(fs * 0.65) : Math.round(fs * 0.75);
 
-    ctx.fillStyle = '#0B0F19';
+    ctx.fillStyle = box.color || '#0B0F19';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     const cy = r.y + r.h / 2;
@@ -543,8 +571,9 @@ export async function drawBoxLabelOnCanvas(ctx, product, design, logicalW, logic
 
   // 7. Sizes Matrix
   const sizes = design.showSizeLabel ? product.sizes || [] : [];
-  if (sizes.length > 0) {
+  if (sizes.length > 0 && layout.sizes?.visible !== false) {
     const r = toRect(layout.sizes);
+    drawBoxBg(layout.sizes, r);
     const fs = layout.sizes.fontSize || 12;
     const cellGap = Math.max(1.5, Math.round(fs * 0.2));
     const cellW = (r.w - cellGap * (sizes.length - 1)) / sizes.length;
@@ -606,42 +635,142 @@ export async function drawBoxLabelOnCanvas(ctx, product, design, logicalW, logic
   ];
 
   for (const tb of textBlocks) {
-    if (!tb.text) continue;
     const box = layout[tb.key];
+    if (!tb.text || !box || box.visible === false) continue;
     const r = toRect(box);
+    drawBoxBg(box, r);
     const fontSize = box.fontSize || tb.defFs;
-    ctx.fillStyle = '#0B0F19';
+    const align = box.align || 'left';
+    const tx = align === 'center' ? r.x + r.w / 2 : align === 'right' ? r.x + r.w : r.x;
+    ctx.fillStyle = box.color || '#0B0F19';
     ctx.font = `800 ${fontSize}px Inter, Arial, sans-serif`;
-    ctx.textAlign = 'left';
+    ctx.textAlign = align;
     const lines = wrapTextLines(ctx, tb.text, r.w).slice(0, 2);
     if (lines.length <= 1) {
       ctx.textBaseline = 'middle';
-      ctx.fillText(tb.text, r.x, r.y + r.h / 2, r.w);
+      ctx.fillText(tb.text, tx, r.y + r.h / 2, r.w);
     } else {
       ctx.textBaseline = 'top';
       let ly = r.y + Math.max(0, (r.h - lines.length * fontSize * 1.18) / 2);
       for (const ln of lines) {
-        ctx.fillText(ln, r.x, ly, r.w);
+        ctx.fillText(ln, tx, ly, r.w);
         ly += fontSize * 1.18;
       }
     }
   }
 
   // 11. QR Code
-  if (qrImg) {
+  if (qrImg && layout.qr?.visible !== false) {
     const r = toRect(layout.qr);
+    drawBoxBg(layout.qr, r);
     const side = Math.min(r.w, r.h);
     ctx.drawImage(qrImg, r.x + (r.w - side) / 2, r.y + (r.h - side) / 2, side, side);
+  }
+
+  // 12. User-Created Custom Elements
+  const customElements = Array.isArray(design.customElements) ? design.customElements : [];
+  for (const el of customElements) {
+    if (el.visible === false) continue;
+    const r = toRect(el);
+    const rad = Math.max(0, Number(el.borderRadius) || 0);
+    if (el.bgColor && el.bgColor !== 'transparent') {
+      ctx.fillStyle = el.bgColor;
+      if (rad > 0) {
+        drawRoundedRect(ctx, r.x, r.y, r.w, r.h, rad);
+        ctx.fill();
+      } else {
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+      }
+    }
+    if (el.borderColor) {
+      ctx.strokeStyle = el.borderColor;
+      ctx.lineWidth = 1.5;
+      if (rad > 0) {
+        drawRoundedRect(ctx, r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5, rad);
+        ctx.stroke();
+      } else {
+        ctx.strokeRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5);
+      }
+    }
+    const raw = resolveCustomElementText(el.text, product);
+    const display = el.uppercase ? raw.toUpperCase() : raw;
+    if (display) {
+      const fs = Math.max(6, Number(el.fontSize) || 13);
+      const padX = el.bgColor && el.bgColor !== 'transparent' ? 6 : 0;
+      const maxTextW = Math.max(10, r.w - padX * 2);
+      const align = el.align || 'left';
+      const tx =
+        align === 'center'
+          ? r.x + r.w / 2
+          : align === 'right'
+            ? r.x + r.w - padX
+            : r.x + padX;
+      ctx.fillStyle = el.color || '#0B0F19';
+      ctx.font = `${el.bold === false ? 500 : 800} ${fs}px "Plus Jakarta Sans", Inter, Arial, sans-serif`;
+      ctx.textAlign = align;
+      const lines = wrapTextLines(ctx, display, maxTextW).slice(0, 3);
+      if (lines.length <= 1) {
+        ctx.textBaseline = 'middle';
+        ctx.fillText(display, tx, r.y + r.h / 2, maxTextW);
+      } else {
+        ctx.textBaseline = 'top';
+        let ly = r.y + Math.max(0, (r.h - lines.length * fs * 1.18) / 2);
+        for (const ln of lines) {
+          ctx.fillText(ln, tx, ly, maxTextW);
+          ly += fs * 1.18;
+        }
+      }
+    }
   }
 
   ctx.restore();
 
   if (design.showBorderFrame) {
-    ctx.strokeStyle = '#0B0F19';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(0.75, 0.75, logicalW - 1.5, logicalH - 1.5);
-    ctx.fillStyle = '#0B0F19';
-    ctx.fillRect(0, 0, logicalW, 2.5);
+    const borderColor = design.frameBorderColor || '#0B0F19';
+    const borderWidth = Number.isFinite(Number(design.frameBorderWidth))
+      ? Number(design.frameBorderWidth)
+      : 1.5;
+    const hasCustomBorder =
+      Boolean(design.frameBorderColor && design.frameBorderColor !== '#0B0F19') ||
+      Number(design.frameBorderWidth) !== 1.5 ||
+      design.frameBorderStyle === 'dashed' ||
+      frameRadius > 0;
+
+    if (hasCustomBorder) {
+      if (borderWidth > 0) {
+        ctx.save();
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = borderWidth;
+        if (design.frameBorderStyle === 'dashed') {
+          ctx.setLineDash([6, 4]);
+        }
+        if (frameRadius > 0) {
+          drawRoundedRect(
+            ctx,
+            borderWidth / 2,
+            borderWidth / 2,
+            logicalW - borderWidth,
+            logicalH - borderWidth,
+            frameRadius
+          );
+          ctx.stroke();
+        } else {
+          ctx.strokeRect(
+            borderWidth / 2,
+            borderWidth / 2,
+            logicalW - borderWidth,
+            logicalH - borderWidth
+          );
+        }
+        ctx.restore();
+      }
+    } else {
+      ctx.strokeStyle = '#0B0F19';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(0.75, 0.75, logicalW - 1.5, logicalH - 1.5);
+      ctx.fillStyle = '#0B0F19';
+      ctx.fillRect(0, 0, logicalW, 2.5);
+    }
   }
 }
 

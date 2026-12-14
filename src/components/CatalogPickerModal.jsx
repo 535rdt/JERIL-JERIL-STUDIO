@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Layers, Plus, Search, X } from 'lucide-react';
 import { filterCatalogItems } from '../utils/catalogFilter';
 import { formatMrp } from './ProductCardPreview';
+import CopiesStepper from './CopiesStepper';
 
 export default function CatalogPickerModal({
   isOpen,
@@ -73,12 +74,11 @@ export default function CatalogPickerModal({
     setSelections((prev) => [...prev, { id: item.id, copies: 1 }]);
   };
 
-  const adjustCopies = (itemId, delta) => {
+  const setItemCopies = (itemId, nextCopies) => {
     setSelections((prev) =>
       prev.map((entry) => {
         if (entry.id !== itemId) return entry;
-        const nextCopies = Math.min(200, Math.max(1, entry.copies + delta));
-        return { ...entry, copies: nextCopies };
+        return { ...entry, copies: Math.min(200, Math.max(1, Number(nextCopies) || 1)) };
       })
     );
   };
@@ -295,35 +295,16 @@ export default function CatalogPickerModal({
                         <span style={{ fontSize: 11, fontWeight: 700, color: '#1E40AF' }}>
                           Copies
                         </span>
-                        <div className="text-size-stepper">
-                          <button
-                            type="button"
-                            className="step-btn"
-                            aria-label={`Decrease copies for ${item.article}`}
-                            disabled={itemCopies <= 1}
-                            onClick={() => adjustCopies(item.id, -1)}
-                          >
-                            −
-                          </button>
-                          <span
-                            style={{
-                              minWidth: 24,
-                              textAlign: 'center',
-                              fontSize: 12,
-                              fontWeight: 700,
-                            }}
-                          >
-                            {itemCopies}
-                          </span>
-                          <button
-                            type="button"
-                            className="step-btn"
-                            aria-label={`Increase copies for ${item.article}`}
-                            onClick={() => adjustCopies(item.id, 1)}
-                          >
-                            +
-                          </button>
-                        </div>
+                        <CopiesStepper
+                          value={itemCopies}
+                          min={1}
+                          max={200}
+                          disableDecrease={itemCopies <= 1}
+                          decreaseLabel={`Decrease copies for ${item.article}`}
+                          increaseLabel={`Increase copies for ${item.article}`}
+                          inputLabel={`Copies for ${item.article}`}
+                          onChange={(nextCopies) => setItemCopies(item.id, nextCopies)}
+                        />
                       </div>
                     )}
                   </div>

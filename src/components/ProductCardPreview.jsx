@@ -26,6 +26,7 @@ export default function ProductCardPreview({
   selectedPart = null,
   onSelectPart,
   onChangeBoxLayout,
+  onChangeCustomElements,
 }) {
   const [viewportW, setViewportW] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1024
@@ -348,6 +349,7 @@ export default function ProductCardPreview({
         selectedPart={selectedPart}
         onSelectPart={onSelectPart}
         onChangeBoxLayout={onChangeBoxLayout}
+        onChangeCustomElements={onChangeCustomElements}
       />
     );
   } else if (design.templateId === 'minimal-tag') {
@@ -432,12 +434,26 @@ export default function ProductCardPreview({
   }
 
   const useZeroRadius = design.templateId === 'box-label' || design.templateId === 'minimal-tag';
+  const boxRadiusPx = Math.max(0, Number(design.frameRadius) || 0);
+  const effectiveRadiusStr =
+    design.templateId === 'box-label'
+      ? `${boxRadiusPx}px`
+      : useZeroRadius
+        ? '0px'
+        : `${radius}px`;
+  const effectiveBgColor =
+    design.templateId === 'box-label'
+      ? design.cardBgColor || '#FFFFFF'
+      : useZeroRadius
+        ? '#FFFFFF'
+        : theme.cardBg;
+
   const outerStyle = printMode
     ? {
         width: `${design.width}${design.unit}`,
         height: `${design.height}${design.unit}`,
-        backgroundColor: useZeroRadius ? '#FFFFFF' : theme.cardBg,
-        borderRadius: useZeroRadius ? '0px' : `${radius}px`,
+        backgroundColor: effectiveBgColor,
+        borderRadius: effectiveRadiusStr,
         border: useZeroRadius
           ? 'none'
           : isMinimal
@@ -461,8 +477,8 @@ export default function ProductCardPreview({
         height: `${logicalH}px`,
         transform: `scale(${previewScale})`,
         transformOrigin: 'top left',
-        backgroundColor: useZeroRadius ? '#FFFFFF' : theme.cardBg,
-        borderRadius: useZeroRadius ? '0px' : `${radius}px`,
+        backgroundColor: effectiveBgColor,
+        borderRadius: effectiveRadiusStr,
         border: useZeroRadius
           ? 'none'
           : isMinimal

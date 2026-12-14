@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { toLogicalPixels } from '../constants';
-import { BOX_PART_LABELS, mergeBoxLayout } from '../templates/boxLayoutDefaults';
+import {
+  BOX_PART_LABELS,
+  mergeBoxLayout,
+  resolveCustomElementText,
+} from '../templates/boxLayoutDefaults';
 import { buildDefaultQrPayload, generateQrDataUrl } from '../utils/qrHelper';
 
 export function formatBoxMrp(product) {
@@ -40,6 +44,7 @@ export function BoxLabelInner({
   selectedPart = null,
   onSelectPart,
   onChangeBoxLayout,
+  onChangeCustomElements,
 }) {
   const [qrUrl, setQrUrl] = useState('');
   const [draggingKey, setDraggingKey] = useState(null);
@@ -66,13 +71,20 @@ export function BoxLabelInner({
   }, [qrPayload, product.showQr]);
 
   const layout = mergeBoxLayout(design.boxLayout);
+  const customElements = Array.isArray(design.customElements) ? design.customElements : [];
   const sizes = design.showSizeLabel ? product.sizes || [] : [];
   const marks = product.sizeMarks || {};
 
   const snap = (val) => (design.snapToGrid ? Math.round(val / 4) * 4 : Math.round(val));
 
+  const getFlexAlign = (align) =>
+    align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start';
+
   const startPointerAction = (e, key, actionType, onClickNoDrag) => {
-    if (!interactive || !onChangeBoxLayout) return;
+    const isCustomKey = String(key).startsWith('ce:');
+    if (!interactive) return;
+    if (isCustomKey && !onChangeCustomElements) return;
+    if (!isCustomKey && !onChangeBoxLayout) return;
     if (e.button !== undefined && e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
@@ -87,11 +99,33 @@ export function BoxLabelInner({
     const viewportEl = cardEl.closest('.canvas-viewport');
     const viewportRect = viewportEl ? viewportEl.getBoundingClientRect() : null;
 
+    const customId = isCustomKey ? String(key).slice(3) : null;
+    const targetBox = isCustomKey
+      ? customElements.find((c) => c.id === customId)
+      : layout[key];
+    if (!targetBox) return;
+
     const startClientX = e.clientX;
     const startClientY = e.clientY;
-    const startBox = { ...layout[key] };
+    const startBox = { ...targetBox };
     let moved = false;
     setDraggingKey(key);
+
+    const applyUpdate = (patch) => {
+      if (isCustomKey) {
+        onChangeCustomElements(
+          customElements.map((el) => (el.id === customId ? { ...startBox, ...patch } : el))
+        );
+      } else {
+        onChangeBoxLayout({
+          ...layout,
+          [key]: {
+            ...startBox,
+            ...patch,
+          },
+        });
+      }
+    };
 
     const onMove = (ev) => {
       const dxPx = ev.clientX - startClientX;
@@ -125,13 +159,9 @@ export function BoxLabelInner({
           nextY = (clampedTop - cardRect.top) / scaleY;
         }
 
-        onChangeBoxLayout({
-          ...layout,
-          [key]: {
-            ...startBox,
-            x: snap(nextX),
-            y: snap(nextY),
-          },
+        applyUpdate({
+          x: snap(nextX),
+          y: snap(nextY),
         });
       } else if (actionType === 'resize') {
         let nextW = Math.max(24, startBox.w + dxLogical);
@@ -147,13 +177,9 @@ export function BoxLabelInner({
           nextH = Math.min(Math.max(18, maxH), nextH);
         }
 
-        onChangeBoxLayout({
-          ...layout,
-          [key]: {
-            ...startBox,
-            w: snap(nextW),
-            h: snap(nextH),
-          },
+        applyUpdate({
+          w: snap(nextW),
+          h: snap(nextH),
         });
       }
     };
@@ -171,18 +197,17 @@ export function BoxLabelInner({
     window.addEventListener('pointerup', onUp);
   };
 
-  const renderPartWrapper = (key, content, extraStyle = {}) => {
-    const box = layout[key];
-    if (!box) return null;
-    const isSelected = interactive && selectedPart === key;
-    const isDragging = interactive && draggingKey === key;
+  const renderBoxShell = (partKey, box, labelTitle, content, extraStyle = {}) => {
+    const isSelected = interactive && selectedPart === partKey;
+    const isDragging = interactive && draggingKey === partKey;
     const outside = interactive && isBoxOutsideLabel(box, logicalW, logicalH);
+    const hasBg = box.bgColor && box.bgColor !== 'transparent';
 
     return (
       <div
-        key={key}
-        data-part-key={key}
-        onPointerDown={(e) => startPointerAction(e, key, 'move')}
+        key={partKey}
+        data-part-key={partKey}
+        onPointerDown={(e) => startPointerAction(e, partKey, 'move')}
         style={{
           position: 'absolute',
           left: `${box.x}px`,
@@ -201,9 +226,17 @@ export function BoxLabelInner({
                 ? '1.5px dashed #D97706'
                 : '1px dashed transparent'
             : 'none',
-          background: outside ? 'rgba(255, 255, 255, 0.92)' : 'transparent',
+          background: hasBg
+            ? box.bgColor
+            : outside
+              ? 'rgba(255, 255, 255, 0.92)'
+              : 'transparent',
           boxShadow: outside ? '0 4px 12px rgba(15, 23, 42, 0.12)' : 'none',
-          borderRadius: outside ? '4px' : '0px',
+          borderRadius: box.borderRadius
+            ? `${box.borderRadius}px`
+            : outside
+              ? '4px'
+              : '0px',
           transition: isDragging ? 'none' : 'outline-color 0.12s ease',
           ...extraStyle,
         }}
@@ -229,11 +262,11 @@ export function BoxLabelInner({
                 lineHeight: 1.4,
               }}
             >
-              {BOX_PART_LABELS[key] || key}
+              {labelTitle}
               {outside ? ' (Off Label)' : ''}
             </div>
             <div
-              onPointerDown={(e) => startPointerAction(e, key, 'resize')}
+              onPointerDown={(e) => startPointerAction(e, partKey, 'resize')}
               className="label-resize-handle"
               title="Drag to resize"
               style={{
@@ -257,11 +290,18 @@ export function BoxLabelInner({
     );
   };
 
+  const renderPartWrapper = (key, content, extraStyle = {}) => {
+    const box = layout[key];
+    if (!box || box.visible === false) return null;
+    return renderBoxShell(key, box, BOX_PART_LABELS[key] || key, content, extraStyle);
+  };
+
   const parts = [];
 
   // 1. Brand Title
-  if (product.brandTitle?.trim()) {
+  if (product.brandTitle?.trim() && layout.brandTitle?.visible !== false) {
     const fs = layout.brandTitle.fontSize || 28;
+    const align = layout.brandTitle.align || 'left';
     parts.push(
       renderPartWrapper(
         'brandTitle',
@@ -274,10 +314,12 @@ export function BoxLabelInner({
             fontWeight: 800,
             letterSpacing: '-0.02em',
             lineHeight: 1.05,
-            color: '#0B0F19',
+            color: layout.brandTitle.color || '#0B0F19',
             textTransform: 'uppercase',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: getFlexAlign(align),
+            textAlign: align,
             overflow: 'hidden',
           }}
         >
@@ -288,7 +330,7 @@ export function BoxLabelInner({
   }
 
   // 2. Main Product Photo
-  parts.push(
+  if (layout.photo?.visible !== false) parts.push(
     renderPartWrapper(
       'photo',
       <div
@@ -325,7 +367,7 @@ export function BoxLabelInner({
   );
 
   // 3. Optional Secondary Side Photo
-  if (product.secondaryPhoto) {
+  if (product.secondaryPhoto && layout.secondaryPhoto?.visible !== false) {
     parts.push(
       renderPartWrapper(
         'secondaryPhoto',
@@ -346,7 +388,7 @@ export function BoxLabelInner({
   }
 
   // 4. ART NO
-  {
+  if (layout.artNo?.visible !== false) {
     const fs = layout.artNo.fontSize || 17;
     const labelW = Math.round(fs * 5.2);
     const colonW = Math.round(fs * 0.75);
@@ -362,7 +404,7 @@ export function BoxLabelInner({
             alignItems: 'center',
             fontFamily: "'Plus Jakarta Sans', 'Arial', sans-serif",
             lineHeight: 1.15,
-            color: '#0B0F19',
+            color: layout.artNo.color || '#0B0F19',
           }}
         >
           <span style={{ fontSize: `${fs}px`, fontWeight: 800 }}>ART NO</span>
@@ -376,7 +418,7 @@ export function BoxLabelInner({
   }
 
   // 5. COLOUR
-  {
+  if (layout.colour?.visible !== false) {
     const fs = layout.colour.fontSize || 17;
     const labelW = Math.round(fs * 5.2);
     const colonW = Math.round(fs * 0.75);
@@ -392,7 +434,7 @@ export function BoxLabelInner({
             alignItems: 'start',
             fontFamily: "'Plus Jakarta Sans', 'Arial', sans-serif",
             lineHeight: 1.15,
-            color: '#0B0F19',
+            color: layout.colour.color || '#0B0F19',
           }}
         >
           <span style={{ fontSize: `${fs}px`, fontWeight: 800 }}>COLOUR</span>
@@ -406,7 +448,7 @@ export function BoxLabelInner({
   }
 
   // 6. MRP
-  {
+  if (layout.mrp?.visible !== false) {
     const fs = layout.mrp.fontSize || 19;
     const labelW = Math.round(fs * 3.1);
     const colonW = Math.round(fs * 0.65);
@@ -422,7 +464,7 @@ export function BoxLabelInner({
             alignItems: 'center',
             fontFamily: "'Plus Jakarta Sans', 'Arial', sans-serif",
             lineHeight: 1.15,
-            color: '#0B0F19',
+            color: layout.mrp.color || '#0B0F19',
           }}
         >
           <span style={{ fontSize: `${Math.max(8, fs * 0.9)}px`, fontWeight: 800 }}>MRP</span>
@@ -436,7 +478,7 @@ export function BoxLabelInner({
   }
 
   // 7. Sizes Matrix (all sizes + boxes grouped together)
-  if (sizes.length > 0) {
+  if (sizes.length > 0 && layout.sizes?.visible !== false) {
     const fs = layout.sizes.fontSize || 12;
     const gap = Math.max(1.5, Math.round(fs * 0.2));
     const boxH = Math.max(12, Math.round(fs * 1.7));
@@ -510,8 +552,9 @@ export function BoxLabelInner({
   }
 
   // 8. Manufactured By
-  if (product.manufacturer?.trim()) {
+  if (product.manufacturer?.trim() && layout.manufacturedBy?.visible !== false) {
     const fs = layout.manufacturedBy.fontSize || 11;
+    const align = layout.manufacturedBy.align || 'left';
     parts.push(
       renderPartWrapper(
         'manufacturedBy',
@@ -521,11 +564,13 @@ export function BoxLabelInner({
             height: '100%',
             fontSize: `${fs}px`,
             fontWeight: 800,
-            color: '#0B0F19',
+            color: layout.manufacturedBy.color || '#0B0F19',
             lineHeight: 1.18,
             textTransform: 'uppercase',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: getFlexAlign(align),
+            textAlign: align,
           }}
         >
           MANUFACTURED BY : {product.manufacturer}
@@ -535,8 +580,9 @@ export function BoxLabelInner({
   }
 
   // 9. Date of Mfg
-  if (product.mfgDate?.trim()) {
+  if (product.mfgDate?.trim() && layout.mfgDate?.visible !== false) {
     const fs = layout.mfgDate.fontSize || 10.5;
+    const align = layout.mfgDate.align || 'left';
     parts.push(
       renderPartWrapper(
         'mfgDate',
@@ -546,11 +592,13 @@ export function BoxLabelInner({
             height: '100%',
             fontSize: `${fs}px`,
             fontWeight: 800,
-            color: '#0B0F19',
+            color: layout.mfgDate.color || '#0B0F19',
             lineHeight: 1.18,
             textTransform: 'uppercase',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: getFlexAlign(align),
+            textAlign: align,
           }}
         >
           DATE OF MFG : {product.mfgDate}
@@ -560,8 +608,9 @@ export function BoxLabelInner({
   }
 
   // 10. Made in India
-  if (product.originText?.trim()) {
+  if (product.originText?.trim() && layout.madeInIndia?.visible !== false) {
     const fs = layout.madeInIndia.fontSize || 13;
+    const align = layout.madeInIndia.align || 'left';
     parts.push(
       renderPartWrapper(
         'madeInIndia',
@@ -571,11 +620,13 @@ export function BoxLabelInner({
             height: '100%',
             fontSize: `${fs}px`,
             fontWeight: 800,
-            color: '#0B0F19',
+            color: layout.madeInIndia.color || '#0B0F19',
             lineHeight: 1.18,
             textTransform: 'uppercase',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: getFlexAlign(align),
+            textAlign: align,
           }}
         >
           {product.originText}
@@ -585,7 +636,7 @@ export function BoxLabelInner({
   }
 
   // 11. QR Code
-  if (product.showQr && qrUrl) {
+  if (product.showQr && qrUrl && layout.qr?.visible !== false) {
     parts.push(
       renderPartWrapper(
         'qr',
@@ -605,6 +656,56 @@ export function BoxLabelInner({
     );
   }
 
+  // 12. User-Created Custom Text / Badge Elements
+  for (const el of customElements) {
+    if (el.visible === false) continue;
+    const resolved = resolveCustomElementText(el.text, product);
+    const align = el.align || 'left';
+    parts.push(
+      renderBoxShell(
+        `ce:${el.id}`,
+        el,
+        el.label || 'Custom Text',
+        <div
+          style={{
+            width: '100%',
+            height: '100%',
+            fontFamily: "'Plus Jakarta Sans', 'Inter', sans-serif",
+            fontSize: `${el.fontSize || 13}px`,
+            fontWeight: el.bold === false ? 500 : 800,
+            color: el.color || '#0B0F19',
+            lineHeight: 1.18,
+            textTransform: el.uppercase ? 'uppercase' : 'none',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: getFlexAlign(align),
+            textAlign: align,
+            padding: el.bgColor && el.bgColor !== 'transparent' ? '0 6px' : 0,
+            borderRadius: `${el.borderRadius || 0}px`,
+            border: el.borderColor ? `1.5px solid ${el.borderColor}` : 'none',
+            boxSizing: 'border-box',
+            overflow: 'hidden',
+            wordBreak: 'break-word',
+          }}
+        >
+          {resolved}
+        </div>
+      )
+    );
+  }
+
+  const cardBgColor = design.cardBgColor || '#FFFFFF';
+  const borderColor = design.frameBorderColor || '#0B0F19';
+  const borderWidth = Number.isFinite(Number(design.frameBorderWidth))
+    ? Number(design.frameBorderWidth)
+    : 1.5;
+  const borderStyle = design.frameBorderStyle === 'dashed' ? 'dashed' : 'solid';
+  const frameRadius = Math.max(0, Number(design.frameRadius) || 0);
+  const hasCustomBorder =
+    Boolean(design.frameBorderColor && design.frameBorderColor !== '#0B0F19') ||
+    Number(design.frameBorderWidth) !== 1.5 ||
+    design.frameBorderStyle === 'dashed';
+
   return (
     <div
       ref={cardRef}
@@ -616,13 +717,20 @@ export function BoxLabelInner({
       style={{
         width: '100%',
         height: '100%',
-        background: '#FFFFFF',
+        background: cardBgColor,
         color: '#0B0F19',
         position: 'relative',
-        borderTop: design.showBorderFrame ? '2.5px solid #0B0F19' : '1px solid #E2E8F0',
-        borderRight: design.showBorderFrame ? '1.5px solid #0B0F19' : '1px solid #E2E8F0',
-        borderBottom: design.showBorderFrame ? '1.5px solid #0B0F19' : '1px solid #E2E8F0',
-        borderLeft: design.showBorderFrame ? '1.5px solid #0B0F19' : '1px solid #E2E8F0',
+        borderRadius: `${frameRadius}px`,
+        ...(design.showBorderFrame
+          ? hasCustomBorder
+            ? { border: `${borderWidth}px ${borderStyle} ${borderColor}` }
+            : {
+                borderTop: '2.5px solid #0B0F19',
+                borderRight: '1.5px solid #0B0F19',
+                borderBottom: '1.5px solid #0B0F19',
+                borderLeft: '1.5px solid #0B0F19',
+              }
+          : { border: '1px solid #E2E8F0' }),
         boxSizing: 'border-box',
         fontFamily: "'Inter', 'Arial', sans-serif",
         overflow: interactive ? 'visible' : 'hidden',

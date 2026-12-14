@@ -45,6 +45,49 @@ export const DEFAULT_BOX_LAYOUT = {
   qr: { x: 432, y: 172, w: 80, h: 80 },
 };
 
+export function createCustomElement(overrides = {}) {
+  const id =
+    overrides.id || `ce-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  return {
+    id,
+    label: overrides.label || 'Custom Text',
+    text: overrides.text !== undefined ? overrides.text : 'CUSTOM LABEL TEXT',
+    x: Number.isFinite(Number(overrides.x)) ? Number(overrides.x) : 24,
+    y: Number.isFinite(Number(overrides.y)) ? Number(overrides.y) : 24,
+    w: Math.max(24, Number(overrides.w) || 180),
+    h: Math.max(18, Number(overrides.h) || 28),
+    fontSize: Math.max(6, Number(overrides.fontSize) || 13),
+    color: overrides.color || '#0B0F19',
+    bgColor: overrides.bgColor || 'transparent',
+    borderColor: overrides.borderColor || '',
+    borderRadius: Math.max(0, Number(overrides.borderRadius) || 0),
+    align: overrides.align || 'left',
+    bold: overrides.bold !== false,
+    uppercase: Boolean(overrides.uppercase),
+    visible: overrides.visible !== false,
+  };
+}
+
+export function resolveCustomElementText(rawText, product = {}) {
+  if (!rawText) return '';
+  const currency = product.currency || '₹';
+  const mrpRaw = product.mrp;
+  const mrpFormatted =
+    mrpRaw !== '' && mrpRaw !== undefined && mrpRaw !== null
+      ? `${currency}${mrpRaw}${product.mrpSlashDash ? '/-' : ''}`
+      : '';
+
+  return String(rawText)
+    .replace(/\{\{ARTICLE\}\}/gi, product.article || '')
+    .replace(/\{\{BRAND\}\}/gi, product.brandTitle || '')
+    .replace(/\{\{COLOUR\}\}/gi, product.colourName || '')
+    .replace(/\{\{MRP\}\}/gi, mrpFormatted)
+    .replace(/\{\{MFG\}\}/gi, product.manufacturer || '')
+    .replace(/\{\{DATE\}\}/gi, product.mfgDate || '')
+    .replace(/\{\{ORIGIN\}\}/gi, product.originText || '')
+    .replace(/\{\{SIZES\}\}/gi, Array.isArray(product.sizes) ? product.sizes.join(' ') : '');
+}
+
 export function mergeBoxLayout(customLayout) {
   const merged = {};
   for (const key of Object.keys(DEFAULT_BOX_LAYOUT)) {

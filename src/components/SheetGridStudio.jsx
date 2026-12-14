@@ -29,6 +29,7 @@ import { BoxLabelInner } from './BoxLabelPreview';
 import ProductCardPreview from './ProductCardPreview';
 import MfgDateField from './MfgDateField';
 import CatalogPickerModal from './CatalogPickerModal';
+import CopiesStepper from './CopiesStepper';
 
 function mapCatalogItemToProductData(item, base) {
   return {
@@ -306,17 +307,13 @@ export default function SheetGridStudio({
     showToast(`Added ${count} ${count === 1 ? 'copy' : 'copies'} to 11.5×17.5" sheets`);
   };
 
-  const handleUpdateBatchCopies = (batchId, delta) => {
-    const idx = batches.findIndex((b) => b.id === batchId);
-    if (idx < 0) return;
-    const target = batches[idx];
-    const nextCopies = target.copies + delta;
+  const handleSetBatchCopies = (batchId, nextCopies) => {
     if (nextCopies <= 0) {
       setBatches((prev) => prev.filter((b) => b.id !== batchId));
       return;
     }
     setBatches((prev) =>
-      prev.map((b) => (b.id === batchId ? { ...b, copies: Math.min(500, nextCopies) } : b))
+      prev.map((b) => (b.id === batchId ? { ...b, copies: Math.min(500, Math.max(1, nextCopies)) } : b))
     );
   };
 
@@ -728,34 +725,14 @@ export default function SheetGridStudio({
                       </div>
                     </div>
 
-                    <div className="text-size-stepper">
-                      <button
-                        type="button"
-                        className="step-btn"
-                        aria-label="Decrease copies"
-                        onClick={() => handleUpdateBatchCopies(b.id, -1)}
-                      >
-                        −
-                      </button>
-                      <span
-                        style={{
-                          minWidth: 26,
-                          textAlign: 'center',
-                          fontSize: 12,
-                          fontWeight: 700,
-                        }}
-                      >
-                        {b.copies}
-                      </span>
-                      <button
-                        type="button"
-                        className="step-btn"
-                        aria-label="Increase copies"
-                        onClick={() => handleUpdateBatchCopies(b.id, 1)}
-                      >
-                        +
-                      </button>
-                    </div>
+                    <CopiesStepper
+                      value={b.copies}
+                      min={1}
+                      max={500}
+                      onChange={(nextCopies) => handleSetBatchCopies(b.id, nextCopies)}
+                      onDecrementBelowMin={() => handleSetBatchCopies(b.id, 0)}
+                      inputLabel={`Copies for ${b.productData.article || 'label'}`}
+                    />
 
                     <button
                       type="button"

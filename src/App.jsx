@@ -45,6 +45,7 @@ import ProductCardPreview, { formatMrp } from './components/ProductCardPreview';
 import SheetGridStudio from './components/SheetGridStudio';
 import MfgDateField from './components/MfgDateField';
 import BatchEditCatalogModal from './components/BatchEditCatalogModal';
+import DesignBuilderModal from './components/DesignBuilderModal';
 import { exportProductCardPng } from './canvasExport';
 import { exportCatalogAllPdf, exportSingleCardPdf } from './utils/pdfExport';
 import { filterCatalogItems } from './utils/catalogFilter';
@@ -172,6 +173,9 @@ export default function App() {
   const [printAllMode, setPrintAllMode] = useState(false);
   const [batchEditOpen, setBatchEditOpen] = useState(false);
   const [batchModalMode, setBatchModalMode] = useState('edit'); // 'new' | 'edit'
+  const [designBuilderOpen, setDesignBuilderOpen] = useState(false);
+  const [designBuilderMode, setDesignBuilderMode] = useState('create'); // 'create' | 'edit'
+  const [designBuilderEntry, setDesignBuilderEntry] = useState(null);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [mobileTab, setMobileTab] = useState('preview'); // 'preview' | 'details' | 'design' | 'catalog'
   const [toast, setToast] = useState('');
@@ -279,7 +283,17 @@ export default function App() {
 
   const handleChangePartFontSize = (partKey, nextValue) => {
     if (!partKey) return;
-    const clamped = Math.min(72, Math.max(6, Number(nextValue) || 12));
+    const clamped = Math.min(96, Math.max(6, Number(nextValue) || 12));
+    if (String(partKey).startsWith('ce:')) {
+      const ceId = String(partKey).slice(3);
+      setDesign((prev) => ({
+        ...prev,
+        customElements: (prev.customElements || []).map((el) =>
+          el.id === ceId ? { ...el, fontSize: Number(clamped.toFixed(1)) } : el
+        ),
+      }));
+      return;
+    }
     setDesign((prev) => {
       const current = mergeBoxLayout(prev.boxLayout);
       const part = current[partKey];
@@ -292,6 +306,37 @@ export default function App() {
         },
       };
     });
+  };
+
+  const openDesignBuilder = (targetMode = 'create', entry = null) => {
+    setDesignBuilderMode(targetMode);
+    setDesignBuilderEntry(entry);
+    setDesignBuilderOpen(true);
+  };
+
+  const handleSaveFromBuilder = ({ id, name, design: builtDesign, asNew }) => {
+    const targetId = !asNew && id ? id : `custom-design-${Date.now()}`;
+    const entry = {
+      id: targetId,
+      name,
+      design: {
+        ...JSON.parse(JSON.stringify(builtDesign)),
+        presetId: targetId,
+      },
+      updatedAt: Date.now(),
+    };
+    setSavedDesigns((prev) => {
+      const exists = prev.some((d) => d.id === targetId);
+      if (exists) {
+        return prev.map((d) => (d.id === targetId ? entry : d));
+      }
+      return [entry, ...prev];
+    });
+    setActiveSavedDesignId(targetId);
+    setDesign(entry.design);
+    setPresetNameInput(name);
+    setSaveDesignName('');
+    showToast(asNew ? `Created label design "${name}"` : `Updated label design "${name}"`);
   };
 
   const showToast = (msg) => {
@@ -746,7 +791,28 @@ export default function App() {
               <h2 className="panel-title">
                 <LayoutTemplate size={16} color="#2563EB" /> Label / Card Design
               </h2>
-              <span className="panel-badge">{templates.length} designs</span>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {activeSavedDesignId && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      const entry = savedDesigns.find((d) => d.id === activeSavedDesignId) || null;
+                      openDesignBuilder('edit', entry);
+                    }}
+                  >
+                    <PenLine size={13} /> Edit
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => openDesignBuilder('create', null)}
+                  title="Create a brand-new custom label design"
+                >
+                  <Plus size={13} /> Create Design
+                </button>
+              </div>
             </div>
             <div className="template-list">
               {templates.map((tpl) => {
@@ -823,6 +889,14 @@ export default function App() {
                           {entry.design.width}×{entry.design.height}
                           {entry.design.unit}
                         </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Edit label design"
+                        onClick={() => openDesignBuilder('edit', entry)}
+                      >
+                        <PenLine size={13} />
                       </button>
                       <button
                         type="button"
@@ -1758,13 +1832,22 @@ export default function App() {
               </div>
             </div>
 
-            {activeTemplate.id === 'box-label' && (
+            {activeTemplate.id === 'box-label' && (() => {
+              const isCe = String(selectedPart || '').startsWith('ce:');
+              const ceId = isCe ? String(selectedPart).slice(3) : null;
+              const ceObj = isCe ? (design.customElements || []).find((c) => c.id === ceId) : null;
+              const stdBox = !isCe && selectedPart ? mergeBoxLayout(design.boxLayout)[selectedPart] : null;
+              const activeFontSize = isCe ? ceObj?.fontSize : stdBox?.fontSize;
+              const selectedLabel = isCe
+                ? ceObj?.label || ceObj?.text || 'Custom Text'
+                : BOX_PART_LABELS[selectedPart] || selectedPart;
+              return (
               <div className="arrange-toolbar">
                 <div className="arrange-hint">
                   <Move size={13} color="#2563EB" />
                   <span>
                     {selectedPart
-                      ? `Selected: ${BOX_PART_LABELS[selectedPart] || selectedPart}`
+                      ? `Selected: ${selectedLabel}`
                       : 'Drag any part anywhere (inside or outside white box, within gray dotted box) or drag corner to resize'}
                   </span>
                 </div>
@@ -1772,17 +1855,14 @@ export default function App() {
                 <div className="arrange-actions">
                   {selectedPart && (
                     <>
-                      {typeof mergeBoxLayout(design.boxLayout)[selectedPart]?.fontSize === 'number' && (
+                      {typeof activeFontSize === 'number' && (
                         <div className="text-size-stepper" style={{ marginRight: 4 }}>
                           <button
                             type="button"
                             className="step-btn"
                             title="Decrease selected text size"
                             onClick={() =>
-                              handleChangePartFontSize(
-                                selectedPart,
-                                mergeBoxLayout(design.boxLayout)[selectedPart].fontSize - 1
-                              )
+                              handleChangePartFontSize(selectedPart, activeFontSize - 1)
                             }
                           >
                             −
@@ -1790,11 +1870,11 @@ export default function App() {
                           <input
                             type="number"
                             min="6"
-                            max="72"
+                            max="96"
                             step="0.5"
                             aria-label="Selected part font size"
                             className="text-size-input"
-                            value={mergeBoxLayout(design.boxLayout)[selectedPart].fontSize}
+                            value={activeFontSize}
                             onChange={(e) =>
                               handleChangePartFontSize(selectedPart, e.target.value)
                             }
@@ -1804,23 +1884,22 @@ export default function App() {
                             className="step-btn"
                             title="Increase selected text size"
                             onClick={() =>
-                              handleChangePartFontSize(
-                                selectedPart,
-                                mergeBoxLayout(design.boxLayout)[selectedPart].fontSize + 1
-                              )
+                              handleChangePartFontSize(selectedPart, activeFontSize + 1)
                             }
                           >
                             +
                           </button>
                         </div>
                       )}
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => handleResetSinglePart(selectedPart)}
-                      >
-                        Reset Part
-                      </button>
+                      {!isCe && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => handleResetSinglePart(selectedPart)}
+                        >
+                          Reset Part
+                        </button>
+                      )}
                     </>
                   )}
                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
@@ -1842,7 +1921,8 @@ export default function App() {
                   </button>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             <div className="canvas-viewport">
               <ProductCardPreview
@@ -1854,6 +1934,9 @@ export default function App() {
                 onSelectPart={setSelectedPart}
                 onChangeBoxLayout={(nextLayout) =>
                   setDesign((d) => ({ ...d, boxLayout: nextLayout }))
+                }
+                onChangeCustomElements={(nextCustom) =>
+                  setDesign((d) => ({ ...d, customElements: nextCustom }))
                 }
               />
             </div>
@@ -2170,6 +2253,17 @@ export default function App() {
         initialMode={batchModalMode}
         onSaveAll={handleSaveBatchCatalog}
         onAddMultipleNew={handleAddNewBatchToCatalog}
+        showToast={showToast}
+      />
+
+      <DesignBuilderModal
+        isOpen={designBuilderOpen}
+        onClose={() => setDesignBuilderOpen(false)}
+        mode={designBuilderMode}
+        editingEntry={designBuilderEntry}
+        currentDesign={design}
+        previewProduct={product}
+        onSaveDesign={handleSaveFromBuilder}
         showToast={showToast}
       />
 
