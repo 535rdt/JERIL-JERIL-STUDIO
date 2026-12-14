@@ -15,7 +15,9 @@ import android.print.PrintManager
 import android.provider.MediaStore
 import android.util.Base64
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -24,6 +26,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -45,22 +48,48 @@ class MainActivity : Activity() {
     super.onCreate(savedInstanceState)
 
     @Suppress("DEPRECATION")
-    window.statusBarColor = Color.parseColor("#1D4ED8")
+    window.statusBarColor = Color.WHITE
     @Suppress("DEPRECATION")
-    window.navigationBarColor = Color.parseColor("#FFFFFF")
+    window.navigationBarColor = Color.WHITE
+
+    val container = FrameLayout(this).apply {
+      setBackgroundColor(Color.WHITE)
+      layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+      )
+    }
 
     webView = WebView(this)
-    setContentView(webView)
+    container.addView(
+      webView,
+      FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.MATCH_PARENT
+      )
+    )
+    setContentView(container)
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      webView.setOnApplyWindowInsetsListener { v: View, insets: WindowInsets ->
-        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+      window.setDecorFitsSystemWindows(true)
+      window.insetsController?.setSystemBarsAppearance(
+        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+          WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+          WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+      )
+      container.setOnApplyWindowInsetsListener { v: View, insets: WindowInsets ->
+        val bars = insets.getInsets(
+          WindowInsets.Type.systemBars() or
+            WindowInsets.Type.displayCutout() or
+            WindowInsets.Type.ime()
+        )
         v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
         WindowInsets.CONSUMED
       }
     } else {
       @Suppress("DEPRECATION")
-      webView.setOnApplyWindowInsetsListener { v: View, insets: WindowInsets ->
+      container.setOnApplyWindowInsetsListener { v: View, insets: WindowInsets ->
         v.setPadding(
           insets.systemWindowInsetLeft,
           insets.systemWindowInsetTop,
@@ -70,6 +99,7 @@ class MainActivity : Activity() {
         insets.consumeSystemWindowInsets()
       }
     }
+    container.requestApplyInsets()
 
     val settings = webView.settings
     settings.javaScriptEnabled = true
