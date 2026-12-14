@@ -11,7 +11,7 @@ const TEMPLATE_LIST = [
     badge: 'Current Design',
     description:
       'Classic carton/box sticker with Brand, Photo, ART NO, COLOUR, MRP, Size Matrix Grid, Manufacturer, MFG Date, Origin & QR Code.',
-    recommendedSize: { presetId: 'custom', width: 140, height: 95, unit: 'mm' },
+    recommendedSize: { presetId: 'box-14-7', width: 14, height: 7, unit: 'cm' },
     features: {
       brandTitle: true,
       secondaryPhoto: true,

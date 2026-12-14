@@ -9,3 +9,4 @@ android/app/src/main/assets/www/
 *.log
 .env
 .env.*
+graphify-out/

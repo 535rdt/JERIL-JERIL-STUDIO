@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { DEFAULT_DESIGN, DEFAULT_PRODUCT, getCurrentMfgDate, toLogicalPixels } from '../constants';
+import { DEFAULT_DESIGN, DEFAULT_PRODUCT, DEFAULT_PRODUCT_SIZES, getCurrentMfgDate, toLogicalPixels } from '../constants';
 import {
   SHEET_HEIGHT_IN,
   SHEET_WIDTH_IN,
@@ -170,7 +170,7 @@ export default function SheetGridStudio({
     manufacturer: currentProduct?.manufacturer || 'SB',
     mfgDate: currentProduct?.mfgDate || getCurrentMfgDate(),
     originText: currentProduct?.originText || 'MADE IN INDIA',
-    sizes: currentProduct?.sizes || [],
+    sizes: currentProduct?.sizes?.length ? [...currentProduct.sizes] : [...DEFAULT_PRODUCT_SIZES],
     currency: currentProduct?.currency || '₹',
     mrpSlashDash: currentProduct?.mrpSlashDash ?? true,
     showQr: currentProduct?.showQr ?? true,

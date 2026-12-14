@@ -23,8 +23,8 @@ export const TEXT_PARTS_ORDER = [
   'madeInIndia',
 ];
 
-const BASE_W = 529; // ~140mm at 96dpi
-const BASE_H = 359; // ~95mm at 96dpi
+const BASE_W = 529; // ~14cm (140mm) at 96dpi
+const BASE_H = 265; // ~7cm (70mm) at 96dpi
 
 /**
  * Fixed logical-pixel positions (96 DPI) and independent font sizes.
@@ -32,17 +32,17 @@ const BASE_H = 359; // ~95mm at 96dpi
  * parts and text sizes stay at their own configured sizes.
  */
 export const DEFAULT_BOX_LAYOUT = {
-  brandTitle: { x: 18, y: 14, w: 225, h: 42, fontSize: 28 },
-  photo: { x: 20, y: 64, w: 225, h: 274 },
-  secondaryPhoto: { x: 154, y: 258, w: 92, h: 78 },
-  artNo: { x: 280, y: 16, w: 230, h: 34, fontSize: 17 },
-  colour: { x: 280, y: 54, w: 230, h: 48, fontSize: 17 },
-  mrp: { x: 280, y: 106, w: 230, h: 36, fontSize: 19 },
-  sizes: { x: 280, y: 168, w: 230, h: 58, fontSize: 12 },
-  manufacturedBy: { x: 280, y: 244, w: 140, h: 32, fontSize: 11 },
-  mfgDate: { x: 280, y: 280, w: 140, h: 32, fontSize: 10.5 },
-  madeInIndia: { x: 280, y: 316, w: 140, h: 28, fontSize: 13 },
-  qr: { x: 426, y: 244, w: 86, h: 86 },
+  brandTitle: { x: 16, y: 10, w: 224, h: 34, fontSize: 24 },
+  photo: { x: 18, y: 48, w: 220, h: 204 },
+  secondaryPhoto: { x: 152, y: 186, w: 86, h: 66 },
+  artNo: { x: 266, y: 12, w: 246, h: 28, fontSize: 16 },
+  colour: { x: 266, y: 42, w: 246, h: 36, fontSize: 16 },
+  mrp: { x: 266, y: 80, w: 246, h: 30, fontSize: 18 },
+  sizes: { x: 266, y: 116, w: 246, h: 48, fontSize: 11 },
+  manufacturedBy: { x: 266, y: 172, w: 158, h: 26, fontSize: 10.5 },
+  mfgDate: { x: 266, y: 200, w: 158, h: 26, fontSize: 10 },
+  madeInIndia: { x: 266, y: 228, w: 158, h: 24, fontSize: 12 },
+  qr: { x: 432, y: 172, w: 80, h: 80 },
 };
 
 export function mergeBoxLayout(customLayout) {

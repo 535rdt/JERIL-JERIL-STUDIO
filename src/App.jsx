@@ -44,6 +44,7 @@ import {
 import ProductCardPreview, { formatMrp } from './components/ProductCardPreview';
 import SheetGridStudio from './components/SheetGridStudio';
 import MfgDateField from './components/MfgDateField';
+import BatchEditCatalogModal from './components/BatchEditCatalogModal';
 import { exportProductCardPng } from './canvasExport';
 import { exportCatalogAllPdf, exportSingleCardPdf } from './utils/pdfExport';
 import { filterCatalogItems } from './utils/catalogFilter';
@@ -84,7 +85,12 @@ export default function App() {
   const [design, setDesign] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_DESIGN);
-      return saved ? { ...DEFAULT_DESIGN, ...JSON.parse(saved) } : DEFAULT_DESIGN;
+      if (!saved) return DEFAULT_DESIGN;
+      const parsed = JSON.parse(saved);
+      if (parsed.presetId === 'custom' && parsed.width === 140 && parsed.height === 95 && parsed.unit === 'mm') {
+        return DEFAULT_DESIGN;
+      }
+      return { ...DEFAULT_DESIGN, ...parsed };
     } catch {
       return DEFAULT_DESIGN;
     }
@@ -143,17 +149,20 @@ export default function App() {
     try {
       const savedList = JSON.parse(localStorage.getItem(STORAGE_KEY_SAVED_DESIGNS) || '[]');
       const curDesign = JSON.parse(localStorage.getItem(STORAGE_KEY_DESIGN) || '{}');
+      if (curDesign.presetId === 'custom' && curDesign.width === 140 && curDesign.height === 95 && curDesign.unit === 'mm') {
+        return 'Box Label (14×7 cm)';
+      }
       const matched = savedList.find((d) => d.id === curDesign.presetId);
       if (matched) return matched.name;
       const std = CARD_SIZE_PRESETS.find((p) => p.id === curDesign.presetId);
       if (std && std.id !== 'custom') return std.name;
       if (curDesign.width && curDesign.height) {
-        return `Custom (${curDesign.width}×${curDesign.height} ${curDesign.unit || 'mm'})`;
+        return `Custom (${curDesign.width}×${curDesign.height} ${curDesign.unit || 'cm'})`;
       }
     } catch {
       // ignore
     }
-    return 'Box Label (140×95 mm)';
+    return 'Box Label (14×7 cm)';
   });
   const [selectedPart, setSelectedPart] = useState(null);
   const [customSizeInput, setCustomSizeInput] = useState('');
@@ -161,6 +170,8 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [printAllMode, setPrintAllMode] = useState(false);
+  const [batchEditOpen, setBatchEditOpen] = useState(false);
+  const [batchModalMode, setBatchModalMode] = useState('edit'); // 'new' | 'edit'
   const [catalogSearch, setCatalogSearch] = useState('');
   const [mobileTab, setMobileTab] = useState('preview'); // 'preview' | 'details' | 'design' | 'catalog'
   const [toast, setToast] = useState('');
@@ -495,6 +506,62 @@ export default function App() {
     showToast(asNew || !activeCatalogId ? 'Added product to catalog' : 'Updated product in catalog');
   };
 
+  const openBatchModal = (targetMode = 'edit') => {
+    setBatchModalMode(targetMode);
+    setBatchEditOpen(true);
+  };
+
+  const handleSaveBatchCatalog = (updatedRows) => {
+    setCatalog(updatedRows);
+    if (activeCatalogId) {
+      const match = updatedRows.find((item) => item.id === activeCatalogId);
+      if (match) {
+        setProduct(match);
+      } else {
+        setActiveCatalogId(null);
+      }
+    }
+    showToast(
+      `Saved ${updatedRows.length} product ${updatedRows.length === 1 ? 'label' : 'labels'} to catalog`
+    );
+  };
+
+  const handleAddNewBatchToCatalog = (newRows) => {
+    if (!newRows || newRows.length === 0) return;
+    setCatalog((prev) => [...newRows, ...prev]);
+    showToast(
+      `Added ${newRows.length} new product ${newRows.length === 1 ? 'label' : 'labels'} to catalog`
+    );
+  };
+
+  const handleSaveAndNextNew = () => {
+    if (!product.article.trim()) {
+      showToast('Enter an Article name or code before saving');
+      return;
+    }
+    const id = activeCatalogId || `prod-${Date.now()}`;
+    const entry = {
+      ...product,
+      id,
+      updatedAt: Date.now(),
+    };
+    setCatalog((prev) => {
+      const idx = prev.findIndex((item) => item.id === id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = entry;
+        return copy;
+      }
+      return [entry, ...prev];
+    });
+    setActiveCatalogId(null);
+    setProduct({
+      ...createDefaultProduct(),
+      id: `draft-${Date.now() + 1}`,
+    });
+    showToast('Saved! Ready for next new product');
+  };
+
   const handleNewProduct = () => {
     setActiveCatalogId(null);
     setProduct({
@@ -607,6 +674,9 @@ export default function App() {
             <>
               <button type="button" className="btn mobile-keep-topbar" onClick={handleNewProduct}>
                 <Plus size={15} /> <span>New Product</span>
+              </button>
+              <button type="button" className="btn btn-soft" onClick={() => openBatchModal('new')}>
+                <Layers size={15} /> Multi-New
               </button>
               <button type="button" className="btn btn-soft" onClick={() => handleSaveToCatalog(false)}>
                 <Save size={15} /> {activeCatalogId ? 'Update Saved' : 'Save to Catalog'}
@@ -775,7 +845,14 @@ export default function App() {
               <h2 className="panel-title">
                 <ImagePlus size={16} color="#2563EB" /> Product Details
               </h2>
-              <span className="panel-badge">Photo · Article · Colour · MRP</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                onClick={() => openBatchModal('new')}
+                title="Add and save multiple new labels at once"
+              >
+                <Plus size={13} /> Multi-New
+              </button>
             </div>
 
             {activeTemplate.features.brandTitle && (
@@ -1670,6 +1747,14 @@ export default function App() {
                 >
                   <Check size={13} /> {activeCatalogId ? 'Update Item' : 'Save to Catalog'}
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={handleSaveAndNextNew}
+                  title="Save current label and immediately start the next new product"
+                >
+                  <Plus size={13} /> Save &amp; Next New
+                </button>
               </div>
             </div>
 
@@ -1790,6 +1875,20 @@ export default function App() {
               </button>
               <button
                 type="button"
+                className="btn btn-sm btn-primary"
+                onClick={handleSaveAndNextNew}
+              >
+                <Plus size={13} /> Save &amp; Next
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                onClick={() => openBatchModal('new')}
+              >
+                <Layers size={13} /> Multi-New
+              </button>
+              <button
+                type="button"
                 className="btn btn-sm btn-soft"
                 disabled={exportingPdf}
                 onClick={() => handleSaveSinglePdf(product)}
@@ -1820,25 +1919,41 @@ export default function App() {
               <h2 className="panel-title">
                 <Layers size={16} color="#2563EB" /> Saved Catalog ({catalog.length})
               </h2>
-              {catalog.length > 0 && (
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-soft"
-                    disabled={exportingPdf}
-                    onClick={handleSaveAllCatalogPdf}
-                  >
-                    <FileDown size={13} /> Save All PDF ({catalog.length})
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => handlePrint(true)}
-                  >
-                    <Printer size={13} /> Print All ({catalog.length})
-                  </button>
-                </div>
-              )}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  onClick={() => openBatchModal('new')}
+                >
+                  <Plus size={13} /> Add Multiple
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  onClick={() => openBatchModal('edit')}
+                >
+                  <PenLine size={13} /> Edit Multiple
+                </button>
+                {catalog.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-soft"
+                      disabled={exportingPdf}
+                      onClick={handleSaveAllCatalogPdf}
+                    >
+                      <FileDown size={13} /> Save All PDF ({catalog.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => handlePrint(true)}
+                    >
+                      <Printer size={13} /> Print All ({catalog.length})
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
             {catalog.length === 0 ? (
@@ -1853,8 +1968,18 @@ export default function App() {
                   background: '#f8fafc',
                 }}
               >
-                No saved products yet. Fill in your product photo, article, colour, MRP &amp; sizes,
-                then click <strong>Save to Catalog</strong> to build your product list.
+                <div>
+                  No saved products yet. Fill in your product photo, article, colour, MRP &amp; sizes,
+                  then click <strong>Save to Catalog</strong> — or add &amp; edit multiple labels at once.
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  style={{ marginTop: 12 }}
+                  onClick={() => openBatchModal('new')}
+                >
+                  <Plus size={14} /> Add / Save Multiple Labels
+                </button>
               </div>
             ) : (
               <>
@@ -1911,6 +2036,7 @@ export default function App() {
                       onClick={() => {
                         setProduct(item);
                         setActiveCatalogId(item.id);
+                        setMobileTab('preview');
                         showToast(`Loaded ${item.article}`);
                       }}
                     >
@@ -1951,6 +2077,8 @@ export default function App() {
                         onClick={() => {
                           setProduct(item);
                           setActiveCatalogId(item.id);
+                          setMobileTab('details');
+                          showToast(`Editing ${item.article}`);
                         }}
                       >
                         Edit
@@ -2034,6 +2162,16 @@ export default function App() {
       </div>
       </>
       )}
+
+      <BatchEditCatalogModal
+        isOpen={batchEditOpen}
+        onClose={() => setBatchEditOpen(false)}
+        catalog={catalog}
+        initialMode={batchModalMode}
+        onSaveAll={handleSaveBatchCatalog}
+        onAddMultipleNew={handleAddNewBatchToCatalog}
+        showToast={showToast}
+      />
 
       {toast && <div className="toast no-print">{toast}</div>}
     </div>

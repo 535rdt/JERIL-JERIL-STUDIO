@@ -33,6 +33,7 @@ export function convertUnitValue(value, fromUnit, toUnit) {
 }
 
 export const CARD_SIZE_PRESETS = [
+  { id: 'box-14-7', name: 'Box Label (14×7 cm)', width: 14, height: 7, unit: 'cm' },
   { id: 'catalog-4-5', name: 'Catalog Card (4:5)', width: 1080, height: 1350, unit: 'px' },
   { id: 'square-1-1', name: 'Square Post (1:1)', width: 1080, height: 1080, unit: 'px' },
   { id: 'wide-banner', name: 'Wide Card (3:2)', width: 1200, height: 800, unit: 'px' },
@@ -43,8 +44,10 @@ export const CARD_SIZE_PRESETS = [
   { id: 'custom', name: 'Custom Size…', width: 900, height: 1100, unit: 'px' },
 ];
 
+export const DEFAULT_PRODUCT_SIZES = ['6', '7', '8', '9', '10', '11', '12', '13', '14'];
+
 export const PRODUCT_SIZE_PRESETS = [
-  { id: 'box-6-14', label: 'Box 6–14', sizes: ['6', '7', '8', '9', '10', '11', '12', '13', '14'] },
+  { id: 'box-6-14', label: 'Box 6–14', sizes: [...DEFAULT_PRODUCT_SIZES] },
   { id: 'uk-footwear', label: 'Footwear 6–10', sizes: ['6', '7', '8', '9', '10'] },
   { id: 'eu-footwear', label: 'EU 39–44', sizes: ['39', '40', '41', '42', '43', '44'] },
   { id: 'apparel', label: 'Apparel S–XXL', sizes: ['S', 'M', 'L', 'XL', 'XXL'] },
@@ -148,7 +151,7 @@ export function createDefaultProduct() {
     mrp: '',
     mrpSlashDash: true,
     showTaxNote: false,
-    sizes: [],
+    sizes: [...DEFAULT_PRODUCT_SIZES],
     sizeMarks: {}, // { '6': 'X', '7': '/', ... } or blank '' for hand-marking
     manufacturer: 'SB',
     mfgDate: getCurrentMfgDate(),
@@ -165,10 +168,10 @@ export const DEFAULT_PRODUCT = createDefaultProduct();
 
 export const DEFAULT_DESIGN = {
   templateId: 'box-label', // 'box-label' | 'modern-card' | 'minimal-tag'
-  presetId: 'custom',
-  width: 140,
-  height: 95,
-  unit: 'mm',
+  presetId: 'box-14-7',
+  width: 14,
+  height: 7,
+  unit: 'cm',
   lockAspect: false,
   layout: 'vertical', // for modern-card: 'vertical' | 'horizontal' | 'sticker' | 'overlay'
   theme: 'light',
