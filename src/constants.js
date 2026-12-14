@@ -115,30 +115,53 @@ export const CARD_THEMES = {
   },
 };
 
-export const DEFAULT_PRODUCT = {
-  id: 'draft-new',
-  brandTitle: '',
-  photo: '',
-  secondaryPhoto: '',
-  article: '',
-  subtitle: '',
-  colourName: '',
-  colourHex: '#111827',
-  currency: '₹',
-  mrp: '',
-  mrpSlashDash: true,
-  showTaxNote: false,
-  sizes: [],
-  sizeMarks: {}, // { '6': 'X', '7': '/', ... } or blank '' for hand-marking
-  manufacturer: '',
-  mfgDate: '',
-  originText: '',
-  showQr: true,
-  qrCustomText: '',
-  photoFit: 'contain',
-  photoZoom: 1,
-  photoRotate: 0,
-};
+export const MFG_MONTHS = [
+  'JAN',
+  'FEB',
+  'MAR',
+  'APR',
+  'MAY',
+  'JUN',
+  'JUL',
+  'AUG',
+  'SEP',
+  'OCT',
+  'NOV',
+  'DEC',
+];
+
+export function getCurrentMfgDate(date = new Date()) {
+  return `${MFG_MONTHS[date.getMonth()]}-${date.getFullYear()}`;
+}
+
+export function createDefaultProduct() {
+  return {
+    id: 'draft-new',
+    brandTitle: '',
+    photo: '',
+    secondaryPhoto: '',
+    article: '',
+    subtitle: '',
+    colourName: '',
+    colourHex: '#111827',
+    currency: '₹',
+    mrp: '',
+    mrpSlashDash: true,
+    showTaxNote: false,
+    sizes: [],
+    sizeMarks: {}, // { '6': 'X', '7': '/', ... } or blank '' for hand-marking
+    manufacturer: 'SB',
+    mfgDate: getCurrentMfgDate(),
+    originText: 'MADE IN INDIA',
+    showQr: true,
+    qrCustomText: '',
+    photoFit: 'contain',
+    photoZoom: 1,
+    photoRotate: 0,
+  };
+}
+
+export const DEFAULT_PRODUCT = createDefaultProduct();
 
 export const DEFAULT_DESIGN = {
   templateId: 'box-label', // 'box-label' | 'modern-card' | 'minimal-tag'

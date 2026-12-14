@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { DEFAULT_DESIGN, DEFAULT_PRODUCT, toLogicalPixels } from '../constants';
+import { DEFAULT_DESIGN, DEFAULT_PRODUCT, getCurrentMfgDate, toLogicalPixels } from '../constants';
 import {
   SHEET_HEIGHT_IN,
   SHEET_WIDTH_IN,
@@ -167,9 +167,9 @@ export default function SheetGridStudio({
     article: '',
     colourName: '',
     mrp: '',
-    manufacturer: currentProduct?.manufacturer || '',
-    mfgDate: currentProduct?.mfgDate || '',
-    originText: currentProduct?.originText || '',
+    manufacturer: currentProduct?.manufacturer || 'SB',
+    mfgDate: currentProduct?.mfgDate || getCurrentMfgDate(),
+    originText: currentProduct?.originText || 'MADE IN INDIA',
     sizes: currentProduct?.sizes || [],
     currency: currentProduct?.currency || '₹',
     mrpSlashDash: currentProduct?.mrpSlashDash ?? true,
@@ -580,7 +580,7 @@ export default function SheetGridStudio({
                 <input
                   id="sheet-mfg-by"
                   className="input"
-                  placeholder="Enter manufacturer"
+                  placeholder="SB"
                   value={draft.manufacturer}
                   onChange={(e) => setDraft((d) => ({ ...d, manufacturer: e.target.value }))}
                 />

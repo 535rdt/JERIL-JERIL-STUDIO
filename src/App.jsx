@@ -36,6 +36,7 @@ import {
   COLOUR_PRESETS,
   DEFAULT_DESIGN,
   DEFAULT_PRODUCT,
+  createDefaultProduct,
   PRODUCT_SIZE_PRESETS,
   convertUnitValue,
   toExportPixels,
@@ -79,7 +80,7 @@ function safeFileName(str) {
 }
 
 export default function App() {
-  const [product, setProduct] = useState(DEFAULT_PRODUCT);
+  const [product, setProduct] = useState(() => createDefaultProduct());
   const [design, setDesign] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_DESIGN);
@@ -497,11 +498,8 @@ export default function App() {
   const handleNewProduct = () => {
     setActiveCatalogId(null);
     setProduct({
-      ...DEFAULT_PRODUCT,
+      ...createDefaultProduct(),
       id: `draft-${Date.now()}`,
-      article: '',
-      subtitle: '',
-      mrp: '',
     });
     showToast('Started a fresh product entry');
   };
@@ -1088,7 +1086,7 @@ export default function App() {
                     <input
                       id="mfg-by-input"
                       className="input"
-                      placeholder="Enter manufacturer"
+                      placeholder="SB"
                       value={product.manufacturer || ''}
                       onChange={(e) =>
                         setProduct((p) => ({ ...p, manufacturer: e.target.value }))

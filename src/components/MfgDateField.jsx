@@ -1,19 +1,5 @@
 import React, { useEffect, useState } from 'react';
-
-const MONTHS = [
-  'JAN',
-  'FEB',
-  'MAR',
-  'APR',
-  'MAY',
-  'JUN',
-  'JUL',
-  'AUG',
-  'SEP',
-  'OCT',
-  'NOV',
-  'DEC',
-];
+import { MFG_MONTHS as MONTHS } from '../constants';
 
 function parseMfgDate(value) {
   const trimmed = String(value || '').trim().toUpperCase();

@@ -14,6 +14,8 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.MediaStore
 import android.util.Base64
+import android.view.View
+import android.view.WindowInsets
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -50,6 +52,25 @@ class MainActivity : Activity() {
     webView = WebView(this)
     setContentView(webView)
 
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      webView.setOnApplyWindowInsetsListener { v: View, insets: WindowInsets ->
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+        v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+        WindowInsets.CONSUMED
+      }
+    } else {
+      @Suppress("DEPRECATION")
+      webView.setOnApplyWindowInsetsListener { v: View, insets: WindowInsets ->
+        v.setPadding(
+          insets.systemWindowInsetLeft,
+          insets.systemWindowInsetTop,
+          insets.systemWindowInsetRight,
+          insets.systemWindowInsetBottom
+        )
+        insets.consumeSystemWindowInsets()
+      }
+    }
+
     val settings = webView.settings
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
@@ -57,7 +78,8 @@ class MainActivity : Activity() {
     settings.allowFileAccess = true
     settings.allowContentAccess = true
     settings.useWideViewPort = true
-    settings.loadWithOverviewMode = true
+    settings.loadWithOverviewMode = false
+    settings.setSupportZoom(false)
     settings.builtInZoomControls = false
     settings.displayZoomControls = false
     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
