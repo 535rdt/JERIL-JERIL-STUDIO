@@ -780,7 +780,11 @@ export default function App() {
             </>
           ) : mode === 'designs' ? (
             <>
-              <button type="button" className="btn" onClick={() => setMode('single')}>
+              <button
+                type="button"
+                className="btn mobile-keep-topbar"
+                onClick={() => setMode('single')}
+              >
                 <ArrowLeft size={15} /> Back to Studio
               </button>
               <button

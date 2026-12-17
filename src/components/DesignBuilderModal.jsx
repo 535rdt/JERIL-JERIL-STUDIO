@@ -5,6 +5,8 @@ import {
   Eye,
   EyeOff,
   LayoutTemplate,
+  Maximize2,
+  Minimize2,
   Move,
   Palette,
   Plus,
@@ -80,6 +82,17 @@ export default function DesignBuilderModal({
   );
   const [activeTab, setActiveTab] = useState('elements'); // 'elements' | 'custom' | 'style'
   const [selectedPart, setSelectedPart] = useState('artNo');
+  const [mobileCanvasExpanded, setMobileCanvasExpanded] = useState(false);
+  const [viewportW, setViewportW] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => setViewportW(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -94,6 +107,7 @@ export default function DesignBuilderModal({
     );
     setActiveTab('elements');
     setSelectedPart('artNo');
+    setMobileCanvasExpanded(false);
   }, [isOpen, mode, editingEntry, currentDesign]);
 
   useEffect(() => {
@@ -292,7 +306,7 @@ export default function DesignBuilderModal({
           </button>
         </div>
 
-        <div className="design-builder-body">
+        <div className={`design-builder-body ${mobileCanvasExpanded ? 'mobile-canvas-expanded' : ''}`}>
           {/* Left Controls Pane */}
           <div className="design-builder-controls">
             {/* Design Name & Dimensions */}
@@ -953,21 +967,37 @@ export default function DesignBuilderModal({
 
           {/* Right Live Interactive Preview Pane */}
           <div className="design-builder-preview-col">
-            <div className="arrange-toolbar" style={{ marginBottom: 10 }}>
+            <div className="arrange-toolbar" style={{ marginBottom: 8 }}>
               <div className="arrange-hint">
                 <Move size={13} color="#2563EB" />
                 <span>
-                  Drag elements or corner handles right here · {draftDesign.width}×{draftDesign.height}{' '}
-                  {draftDesign.unit}
+                  {viewportW <= 768
+                    ? `Drag/tap parts · ${draftDesign.width}×${draftDesign.height} ${draftDesign.unit}`
+                    : `Drag elements or corner handles right here · ${draftDesign.width}×${draftDesign.height} ${draftDesign.unit}`}
                 </span>
               </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-soft db-mobile-toggle"
+                onClick={() => setMobileCanvasExpanded((v) => !v)}
+              >
+                {mobileCanvasExpanded ? (
+                  <>
+                    <Minimize2 size={12} /> Show Controls
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 size={12} /> Full Canvas
+                  </>
+                )}
+              </button>
             </div>
             <div className="canvas-viewport design-builder-viewport">
               <ProductCardPreview
                 product={previewProduct}
                 design={draftDesign}
-                maxPreviewWidth={560}
-                maxPreviewHeight={400}
+                maxPreviewWidth={viewportW <= 900 ? Math.max(200, viewportW - 48) : 560}
+                maxPreviewHeight={viewportW <= 900 ? (mobileCanvasExpanded ? 360 : 126) : 400}
                 interactive
                 selectedPart={selectedPart}
                 onSelectPart={(key) => {
@@ -989,7 +1019,7 @@ export default function DesignBuilderModal({
 
         <div className="catalog-modal-footer">
           <div className="catalog-modal-summary">
-            Works automatically in Single Card, PNG/PDF export &amp; 11.5×17.5 Print Sheets
+            Works automatically in Single Card, PNG/PDF export &amp; Print Sheets
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn" onClick={onClose}>

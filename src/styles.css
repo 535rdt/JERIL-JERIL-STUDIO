@@ -1930,6 +1930,10 @@ textarea {
   border-top: 1px solid var(--border);
 }
 
+.db-mobile-toggle {
+  display: none;
+}
+
 .design-builder-preview-col {
   padding: 14px;
   display: flex;
@@ -1946,23 +1950,78 @@ textarea {
 
 @media (max-width: 900px) {
   .design-builder-modal {
-    max-height: 94dvh;
+    height: calc(100dvh - env(safe-area-inset-top, 0px));
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px));
+    border-radius: 16px 16px 0 0;
+  }
+
+  .design-builder-modal .catalog-modal-header {
+    padding: 10px 14px;
+  }
+
+  .design-builder-modal .catalog-modal-header p,
+  .design-builder-modal .catalog-modal-summary {
+    display: none;
+  }
+
+  .design-builder-modal .catalog-modal-footer {
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+    justify-content: flex-end;
+  }
+
+  .db-mobile-toggle {
+    display: inline-flex;
+    flex-shrink: 0;
   }
 
   .design-builder-body {
-    grid-template-columns: 1fr;
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
 
-  .design-builder-controls {
-    overflow: visible;
-    border-right: none;
+  .design-builder-preview-col {
+    order: -1;
+    padding: 8px 12px;
     border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    overflow: hidden;
+    background: #ffffff;
   }
 
   .design-builder-viewport {
-    min-height: 250px;
-    padding: 20px 12px;
+    height: 164px;
+    min-height: 164px;
+    max-height: 164px;
+    padding: 10px;
+    overflow: hidden;
+  }
+
+  .design-builder-controls {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    border-right: none;
+    padding: 10px 12px;
+  }
+
+  .design-builder-body.mobile-canvas-expanded .design-builder-controls {
+    display: none;
+  }
+
+  .design-builder-body.mobile-canvas-expanded .design-builder-preview-col {
+    flex: 1;
+    min-height: 0;
+    border-bottom: none;
+    background: #f8fafc;
+  }
+
+  .design-builder-body.mobile-canvas-expanded .design-builder-viewport {
+    height: auto;
+    max-height: none;
+    min-height: 260px;
+    flex: 1;
+    padding: 18px 12px;
   }
 }
 

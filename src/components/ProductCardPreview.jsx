@@ -44,9 +44,13 @@ export default function ProductCardPreview({
   const logicalH = toLogicalPixels(design.height, design.unit);
 
   const effectiveMaxW =
-    viewportW <= 768 ? Math.max(200, Math.min(maxPreviewWidth, viewportW - 96)) : maxPreviewWidth;
+    viewportW <= 768
+      ? Math.max(120, Math.min(maxPreviewWidth, viewportW - 64))
+      : maxPreviewWidth;
   const effectiveMaxH =
-    viewportW <= 768 ? Math.max(220, Math.min(maxPreviewHeight, 440)) : maxPreviewHeight;
+    viewportW <= 768
+      ? Math.max(90, Math.min(maxPreviewHeight, 440))
+      : maxPreviewHeight;
 
   const maxScaleCap = design.templateId === 'box-label' ? 1.0 : 1.35;
   const previewScale = printMode
