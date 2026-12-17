@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowLeftRight,
   BookmarkPlus,
   Check,
+  ChevronRight,
   Copy,
   Download,
   Eye,
@@ -50,7 +52,12 @@ import { exportProductCardPng } from './canvasExport';
 import { exportCatalogAllPdf, exportSingleCardPdf } from './utils/pdfExport';
 import { filterCatalogItems } from './utils/catalogFilter';
 import { saveBlobFile, triggerPrint } from './utils/androidBridge';
-import { DEFAULT_PRINT_SHEET_SETTINGS, SHEET_HEIGHT_IN, SHEET_WIDTH_IN } from './sheetPacker';
+import {
+  DEFAULT_PRINT_SHEET_SETTINGS,
+  SHEET_HEIGHT_IN,
+  SHEET_WIDTH_IN,
+  resolvePaperSizeInches,
+} from './sheetPacker';
 import { getAllTemplates, getTemplateById } from './templates/registry';
 import {
   BOX_PART_LABELS,
@@ -64,6 +71,7 @@ const STORAGE_KEY_DESIGN = 'jeril_card_design_v1';
 const STORAGE_KEY_SAVED_DESIGNS = 'jeril_saved_designs_v1';
 const STORAGE_KEY_SHEET_BATCHES = 'jeril_print_sheet_batches_v1';
 const STORAGE_KEY_SHEET_SETTINGS = 'jeril_print_sheet_settings_v1';
+const STORAGE_KEY_SAVED_PAPER_SIZES = 'jeril_saved_paper_sizes_v1';
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -124,7 +132,19 @@ export default function App() {
       return DEFAULT_PRINT_SHEET_SETTINGS;
     }
   });
-  const [resolvedSheetOrientation, setResolvedSheetOrientation] = useState('portrait');
+  const [savedPaperSizes, setSavedPaperSizes] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_SAVED_PAPER_SIZES);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [resolvedSheetMetrics, setResolvedSheetMetrics] = useState({
+    orientation: 'portrait',
+    pageWIn: SHEET_WIDTH_IN,
+    pageHIn: SHEET_HEIGHT_IN,
+  });
 
   const [activeCatalogId, setActiveCatalogId] = useState(null);
   const [savedDesigns, setSavedDesigns] = useState(() => {
@@ -669,11 +689,17 @@ export default function App() {
   const exportPxW = toExportPixels(design.width, design.unit);
   const exportPxH = toExportPixels(design.height, design.unit);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_SAVED_PAPER_SIZES, JSON.stringify(savedPaperSizes));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [savedPaperSizes]);
+
   const totalSheetCopies = sheetBatches.reduce((sum, b) => sum + (Number(b.copies) || 0), 0);
-  const printPageSizeCss =
-    resolvedSheetOrientation === 'landscape'
-      ? `${SHEET_HEIGHT_IN}in ${SHEET_WIDTH_IN}in`
-      : `${SHEET_WIDTH_IN}in ${SHEET_HEIGHT_IN}in`;
+  const resolvedPaperInfo = resolvePaperSizeInches(sheetSettings, savedPaperSizes);
+  const printPageSizeCss = `${resolvedSheetMetrics.pageWIn}in ${resolvedSheetMetrics.pageHIn}in`;
 
   return (
     <div className="app-shell">
@@ -688,7 +714,7 @@ export default function App() {
           </div>
           <div>
             <h1>JERIL&amp;JERIL STUDIO</h1>
-            <p>Product cards, custom sizes &amp; 11.5×17.5&quot; print sheets</p>
+            <p>Product cards, custom sizes &amp; multi-size print sheets</p>
           </div>
         </div>
 
@@ -709,7 +735,7 @@ export default function App() {
             className={`mode-tab ${mode === 'sheet' ? 'active' : ''}`}
             onClick={() => setMode('sheet')}
           >
-            <Grid size={14} /> 11.5×17.5 Print Sheet
+            <Grid size={14} /> Print Sheet ({resolvedPaperInfo.presetId === 'custom' ? `${resolvedPaperInfo.rawWidth}×${resolvedPaperInfo.rawHeight} ${resolvedPaperInfo.unit}` : resolvedPaperInfo.presetId.toUpperCase()})
             {totalSheetCopies > 0 && <span className="mode-count">{totalSheetCopies}</span>}
           </button>
         </div>
@@ -752,6 +778,19 @@ export default function App() {
                 <Download size={15} /> {exporting ? 'Exporting…' : 'Download PNG'}
               </button>
             </>
+          ) : mode === 'designs' ? (
+            <>
+              <button type="button" className="btn" onClick={() => setMode('single')}>
+                <ArrowLeft size={15} /> Back to Studio
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => openDesignBuilder('create', null)}
+              >
+                <Plus size={15} /> Create Design
+              </button>
+            </>
           ) : (
             <button
               type="button"
@@ -759,7 +798,7 @@ export default function App() {
               disabled={totalSheetCopies === 0}
               onClick={() => triggerPrint()}
             >
-              <Printer size={15} /> Print 11.5×17.5 Sheet
+              <Printer size={15} /> Print Sheet ({resolvedSheetMetrics.pageWIn}×{resolvedSheetMetrics.pageHIn}&quot;)
             </button>
           )}
         </div>
@@ -771,26 +810,249 @@ export default function App() {
           setBatches={setSheetBatches}
           settings={sheetSettings}
           setSettings={setSheetSettings}
+          savedPaperSizes={savedPaperSizes}
+          setSavedPaperSizes={setSavedPaperSizes}
           savedDesigns={savedDesigns}
           currentDesign={design}
           currentProduct={product}
           catalog={catalog}
           onPrintSheet={() => triggerPrint()}
-          onOrientationResolved={setResolvedSheetOrientation}
+          onPageMetricsResolved={setResolvedSheetMetrics}
           showToast={showToast}
         />
+      ) : mode === 'designs' ? (
+        <main className="designs-page no-print">
+          <div className="panel designs-page-header">
+            <div className="designs-page-title-row">
+              <button type="button" className="btn" onClick={() => setMode('single')}>
+                <ArrowLeft size={15} /> Back
+              </button>
+              <div>
+                <h2 className="panel-title" style={{ fontSize: 18 }}>
+                  <LayoutTemplate size={18} color="#2563EB" /> Label / Card Designs
+                </h2>
+                <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
+                  Choose a saved design, create a custom layout, or save your current arrangement.
+                </p>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {activeSavedDesignId && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    const entry = savedDesigns.find((d) => d.id === activeSavedDesignId) || null;
+                    openDesignBuilder('edit', entry);
+                  }}
+                >
+                  <PenLine size={14} /> Edit Active Design
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => openDesignBuilder('create', null)}
+              >
+                <Plus size={14} /> Create New Design
+              </button>
+            </div>
+          </div>
+
+          <div className="panel" style={{ padding: '14px 16px' }}>
+            <div className="field-label" style={{ marginBottom: 8 }}>
+              <span>Save Current Studio Arrangement</span>
+              {activeSavedDesignId && (
+                <button
+                  type="button"
+                  className="chip-btn active"
+                  onClick={() => handleSaveCustomDesign(false)}
+                >
+                  Update Active Preset
+                </button>
+              )}
+            </div>
+            <div className="inline-add">
+              <input
+                className="input"
+                placeholder="Design name (e.g. Aquaria Layout)"
+                value={saveDesignName}
+                onChange={(e) => setSaveDesignName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSaveCustomDesign(true);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-soft"
+                onClick={() => handleSaveCustomDesign(true)}
+              >
+                <BookmarkPlus size={14} /> Save Design
+              </button>
+            </div>
+          </div>
+
+          <section className="panel">
+            <div className="panel-header">
+              <h3 className="panel-title">
+                <BookmarkPlus size={16} color="#2563EB" /> Saved Designs ({savedDesigns.length})
+              </h3>
+            </div>
+
+            {savedDesigns.length === 0 ? (
+              <div className="designs-empty-state">
+                <LayoutTemplate size={32} color="#94A3B8" />
+                <div style={{ fontWeight: 700, color: 'var(--text)', marginTop: 8 }}>
+                  No saved designs yet
+                </div>
+                <div className="field-hint" style={{ maxWidth: 360 }}>
+                  Save your current layout above or click <strong>Create New Design</strong> to build a custom label design.
+                </div>
+              </div>
+            ) : (
+              <div className="designs-page-grid">
+                {savedDesigns.map((entry) => {
+                  const isActive = activeSavedDesignId === entry.id;
+                  const entryDesign = { ...DEFAULT_DESIGN, ...entry.design };
+                  const customPartsCount = Array.isArray(entryDesign.customElements)
+                    ? entryDesign.customElements.length
+                    : 0;
+                  return (
+                    <div key={entry.id} className={`design-page-card ${isActive ? 'active' : ''}`}>
+                      <div
+                        className="design-card-preview-box"
+                        onClick={() => {
+                          handleLoadSavedDesign(entry);
+                          setMode('single');
+                        }}
+                        title="Click to use this design"
+                      >
+                        <ProductCardPreview
+                          product={product}
+                          design={entryDesign}
+                          maxPreviewWidth={220}
+                          maxPreviewHeight={145}
+                        />
+                      </div>
+
+                      <div className="design-page-card-info">
+                        <div className="design-page-card-title-row">
+                          <span className="design-page-card-name">{entry.name}</span>
+                          {isActive && <span className="template-option-badge">Active</span>}
+                        </div>
+                        <div className="design-page-card-meta">
+                          {entryDesign.width}×{entryDesign.height} {entryDesign.unit}
+                          {customPartsCount > 0 ? ` • ${customPartsCount} custom parts` : ''}
+                        </div>
+                      </div>
+
+                      <div className="design-page-card-actions">
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${isActive ? 'btn-soft' : 'btn-primary'}`}
+                          style={{ flex: 1 }}
+                          onClick={() => {
+                            handleLoadSavedDesign(entry);
+                            setMode('single');
+                          }}
+                        >
+                          <Check size={13} /> {isActive ? 'Selected' : 'Use Design'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          title="Edit label design"
+                          onClick={() => openDesignBuilder('edit', entry)}
+                        >
+                          <PenLine size={13} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          title="Delete saved design"
+                          onClick={() => handleDeleteSavedDesign(entry.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <div className="panel-header">
+              <h3 className="panel-title">
+                <Layers size={16} color="#2563EB" /> Base Templates
+              </h3>
+            </div>
+            <div className="designs-page-grid">
+              {templates.map((tpl) => {
+                const isSelected = activeTemplate.id === tpl.id && !activeSavedDesignId;
+                return (
+                  <div
+                    key={tpl.id}
+                    className={`design-page-card ${isSelected ? 'active' : ''}`}
+                    style={{ padding: 14 }}
+                  >
+                    <div className="template-option-top" style={{ marginBottom: 6 }}>
+                      <span className="template-option-name">{tpl.name}</span>
+                      <span className="template-option-badge">{tpl.badge}</span>
+                    </div>
+                    <div className="template-option-desc" style={{ marginBottom: 12 }}>
+                      {tpl.description}
+                    </div>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${isSelected ? 'btn-soft' : 'btn-primary'}`}
+                      onClick={() => {
+                        handleSelectTemplate(tpl.id);
+                        setMode('single');
+                      }}
+                    >
+                      <Check size={13} /> {isSelected ? 'Active Template' : 'Use Template'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </main>
       ) : (
       <>
       {/* Main Studio Workspace */}
       <main className="workspace no-print">
         {/* Left Column: Template Switcher + Product Inputs + Custom Size Controls */}
         <section className="controls-column">
-          {/* 0. Extensible Design Template Selector */}
+          {/* 0. Label / Card Design Button opening Saved Designs Page */}
           <div className={`panel mobile-panel ${mobileTab === 'design' ? 'mobile-active' : ''}`}>
-            <div className="panel-header">
-              <h2 className="panel-title">
-                <LayoutTemplate size={16} color="#2563EB" /> Label / Card Design
-              </h2>
+            <div className="design-menu-header">
+              <button
+                type="button"
+                className="design-menu-trigger"
+                onClick={() => setMode('designs')}
+              >
+                <span className="design-menu-trigger-left">
+                  <LayoutTemplate size={16} color="#2563EB" />
+                  <span className="design-menu-trigger-text">
+                    <span className="design-menu-title">Label / Card Design</span>
+                    <span className="design-menu-subtitle">
+                      {(savedDesigns.find((d) => d.id === activeSavedDesignId)?.name) ||
+                        activeTemplate.name}
+                    </span>
+                  </span>
+                </span>
+                <span className="design-menu-trigger-right">
+                  <span className="panel-badge">{savedDesigns.length} saved</span>
+                  <ChevronRight size={15} />
+                </span>
+              </button>
+
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {activeSavedDesignId && (
                   <button
@@ -813,103 +1075,6 @@ export default function App() {
                   <Plus size={13} /> Create Design
                 </button>
               </div>
-            </div>
-            <div className="template-list">
-              {templates.map((tpl) => {
-                const isSelected = activeTemplate.id === tpl.id && !activeSavedDesignId;
-                return (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    className={`template-option ${isSelected ? 'active' : ''}`}
-                    onClick={() => handleSelectTemplate(tpl.id)}
-                  >
-                    <div className="template-option-top">
-                      <span className="template-option-name">{tpl.name}</span>
-                      <span className="template-option-badge">{tpl.badge}</span>
-                    </div>
-                    <div className="template-option-desc">{tpl.description}</div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Save & Load User-Arranged Designs */}
-            <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
-              <div className="field-label">
-                <span>Save Current Arrangement</span>
-                {activeSavedDesignId && (
-                  <button
-                    type="button"
-                    className="chip-btn active"
-                    onClick={() => handleSaveCustomDesign(false)}
-                  >
-                    Update Active
-                  </button>
-                )}
-              </div>
-              <div className="inline-add">
-                <input
-                  className="input"
-                  placeholder="Design name (e.g. Aquaria Layout)"
-                  value={saveDesignName}
-                  onChange={(e) => setSaveDesignName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleSaveCustomDesign(true);
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn btn-soft"
-                  onClick={() => handleSaveCustomDesign(true)}
-                >
-                  <BookmarkPlus size={14} /> Save Design
-                </button>
-              </div>
-
-              {savedDesigns.length > 0 && (
-                <div className="saved-designs-list">
-                  {savedDesigns.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className={`saved-design-row ${
-                        activeSavedDesignId === entry.id ? 'active' : ''
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        className="saved-design-load"
-                        onClick={() => handleLoadSavedDesign(entry)}
-                      >
-                        <span className="saved-design-name">{entry.name}</span>
-                        <span className="saved-design-meta">
-                          {entry.design.width}×{entry.design.height}
-                          {entry.design.unit}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title="Edit label design"
-                        onClick={() => openDesignBuilder('edit', entry)}
-                      >
-                        <PenLine size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn danger"
-                        title="Delete saved design"
-                        onClick={() => handleDeleteSavedDesign(entry.id)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
 

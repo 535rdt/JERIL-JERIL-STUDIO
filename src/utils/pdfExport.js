@@ -77,7 +77,7 @@ export async function exportCatalogAllPdf(catalogItems, design) {
 export async function exportPrintSheetPdf(packResult, settings) {
   const renderedPages = await exportAllPrintSheetPagesPng(packResult, settings);
   if (!renderedPages || renderedPages.length === 0) {
-    throw new Error('Could not render 11.5×17.5 sheet for PDF');
+    throw new Error('Could not render print sheet for PDF');
   }
 
   const first = renderedPages[0];
@@ -100,10 +100,12 @@ export async function exportPrintSheetPdf(packResult, settings) {
     pdf.addImage(dataUrl, 'PNG', 0, 0, pg.pageWIn, pg.pageHIn, undefined, 'FAST');
   }
 
+  const paperTag = safeFileName(settings?.paperPresetId || 'sheet');
+  const sizeTag = `${first.pageWIn}x${first.pageHIn}in`;
   const fileName =
     renderedPages.length > 1
-      ? `print-sheets-${renderedPages.length}pages-11.5x17.5in.pdf`
-      : `print-sheet-11.5x17.5in-${first.orientation}.pdf`;
+      ? `print-sheets-${renderedPages.length}pages-${paperTag}-${sizeTag}.pdf`
+      : `print-sheet-${paperTag}-${sizeTag}-${first.orientation}.pdf`;
   const pdfBlob = pdf.output('blob');
   await saveBlobFile(pdfBlob, fileName, 'application/pdf');
   return fileName;

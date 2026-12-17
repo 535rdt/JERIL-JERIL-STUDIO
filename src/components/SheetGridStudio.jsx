@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookmarkPlus,
   Download,
   FileDown,
   FileSpreadsheet,
@@ -7,21 +8,24 @@ import {
   ImagePlus,
   Layers,
   Maximize2,
+  PenLine,
   Plus,
   Printer,
   RotateCw,
   Scissors,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { DEFAULT_DESIGN, DEFAULT_PRODUCT, DEFAULT_PRODUCT_SIZES, getCurrentMfgDate, toLogicalPixels } from '../constants';
 import {
-  SHEET_HEIGHT_IN,
-  SHEET_WIDTH_IN,
+  SHEET_PAPER_PRESETS,
   computeMaxRemainingCopies,
+  convertPaperUnit,
   exportAllPrintSheetPagesPng,
   getDesignSizeInches,
   packCommittedBatches,
+  resolvePaperSizeInches,
 } from '../sheetPacker';
 import { exportPrintSheetPdf } from '../utils/pdfExport';
 import { saveBlobFile } from '../utils/androidBridge';
@@ -64,7 +68,7 @@ function readFileAsDataUrl(file) {
   });
 }
 
-function PlacedSheetItem({ placed, pxPerIn, showCutLines, printMode }) {
+function PlacedSheetItem({ placed, pxPerIn, showCutLines, printMode, isSelected, onSelect }) {
   const d = placed.designSnapshot || DEFAULT_DESIGN;
   const p = { ...DEFAULT_PRODUCT, ...placed.productData };
   const logicalW = toLogicalPixels(d.width, d.unit);
@@ -87,6 +91,19 @@ function PlacedSheetItem({ placed, pxPerIn, showCutLines, printMode }) {
 
   return (
     <div
+      onClick={
+        !printMode && onSelect
+          ? (e) => {
+              e.stopPropagation();
+              onSelect(placed.uid);
+            }
+          : undefined
+      }
+      title={
+        !printMode && placed.col && placed.row
+          ? `Col ${placed.col}, Row ${placed.row} — click to edit this label`
+          : undefined
+      }
       style={{
         position: 'absolute',
         left: boxLeft,
@@ -94,7 +111,15 @@ function PlacedSheetItem({ placed, pxPerIn, showCutLines, printMode }) {
         width: boxW,
         height: boxH,
         overflow: 'hidden',
-        outline: showCutLines ? '1px dashed #94A3B8' : 'none',
+        outline:
+          !printMode && isSelected
+            ? '2px solid #2563EB'
+            : showCutLines
+              ? '1px dashed #94A3B8'
+              : 'none',
+        boxShadow: !printMode && isSelected ? '0 0 0 3px rgba(37,99,235,0.22)' : 'none',
+        zIndex: !printMode && isSelected ? 8 : 1,
+        cursor: !printMode ? 'pointer' : 'default',
         boxSizing: 'border-box',
         background: '#FFFFFF',
       }}
@@ -113,6 +138,24 @@ function PlacedSheetItem({ placed, pxPerIn, showCutLines, printMode }) {
           <ProductCardPreview product={p} design={d} printMode />
         )}
       </div>
+      {!printMode && isSelected && placed.col && placed.row && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 2,
+            left: 2,
+            background: '#2563EB',
+            color: '#fff',
+            fontSize: 9,
+            fontWeight: 700,
+            padding: '1px 5px',
+            borderRadius: 4,
+            pointerEvents: 'none',
+          }}
+        >
+          C{placed.col}·R{placed.row}
+        </div>
+      )}
     </div>
   );
 }
@@ -122,12 +165,14 @@ export default function SheetGridStudio({
   setBatches,
   settings,
   setSettings,
+  savedPaperSizes = [],
+  setSavedPaperSizes,
   savedDesigns,
   currentDesign,
   currentProduct,
   catalog,
   onPrintSheet,
-  onOrientationResolved,
+  onPageMetricsResolved,
   showToast,
 }) {
   const designChoices = useMemo(() => {
@@ -183,6 +228,9 @@ export default function SheetGridStudio({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
   const [selectedCatalogId, setSelectedCatalogId] = useState('');
+  const [selectedSlotUid, setSelectedSlotUid] = useState(null);
+  const [expandedBatchId, setExpandedBatchId] = useState(null);
+  const [paperPresetName, setPaperPresetName] = useState('');
   const [mobileSheetTab, setMobileSheetTab] = useState('add'); // 'add' | 'queue' | 'sheets'
   const [viewportW, setViewportW] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1024
@@ -206,10 +254,15 @@ export default function SheetGridStudio({
     showToast(`Filled from catalog: ${item.article}`);
   };
 
+  const paperInfo = useMemo(
+    () => resolvePaperSizeInches(settings, savedPaperSizes),
+    [settings, savedPaperSizes]
+  );
+
   const handleAddMultipleFromCatalog = (entries) => {
     if (!entries || entries.length === 0) return;
     if (fitInfo.singleSheetMax <= 0) {
-      showToast('Selected design is larger than the 11.5 × 17.5 in sheet');
+      showToast(`Selected design is larger than the ${paperInfo.name} sheet`);
       return;
     }
     const newBatches = entries.map(({ item, copies }, i) => {
@@ -239,8 +292,8 @@ export default function SheetGridStudio({
   };
 
   const fitInfo = useMemo(
-    () => computeMaxRemainingCopies(batches, candidateDesign, settings),
-    [batches, candidateDesign, settings]
+    () => computeMaxRemainingCopies(batches, candidateDesign, settings, savedPaperSizes),
+    [batches, candidateDesign, settings, savedPaperSizes]
   );
 
   // Keep copiesInput valid (>= 1 whenever the label can fit on a single sheet)
@@ -253,19 +306,35 @@ export default function SheetGridStudio({
   }, [fitInfo.singleSheetMax]);
 
   const packResult = useMemo(
-    () => packCommittedBatches(batches, settings),
-    [batches, settings]
+    () => packCommittedBatches(batches, settings, savedPaperSizes),
+    [batches, settings, savedPaperSizes]
   );
 
-  // Notify parent of resolved orientation (portrait vs landscape) for @page CSS
+  // Notify parent of resolved orientation & paper inches for @page print CSS
   const resolvedOrientation =
     batches.length > 0 ? packResult.orientation : fitInfo.bestOrientation;
+  const resolvedPageWIn =
+    batches.length > 0
+      ? packResult.pageWIn
+      : resolvedOrientation === 'landscape'
+        ? paperInfo.baseHIn
+        : paperInfo.baseWIn;
+  const resolvedPageHIn =
+    batches.length > 0
+      ? packResult.pageHIn
+      : resolvedOrientation === 'landscape'
+        ? paperInfo.baseWIn
+        : paperInfo.baseHIn;
 
   useEffect(() => {
-    if (onOrientationResolved) {
-      onOrientationResolved(resolvedOrientation);
+    if (onPageMetricsResolved) {
+      onPageMetricsResolved({
+        orientation: resolvedOrientation,
+        pageWIn: resolvedPageWIn,
+        pageHIn: resolvedPageHIn,
+      });
     }
-  }, [resolvedOrientation, onOrientationResolved]);
+  }, [resolvedOrientation, resolvedPageWIn, resolvedPageHIn, onPageMetricsResolved]);
 
   const handlePhotoUpload = async (file) => {
     if (!file || !file.type.startsWith('image/')) {
@@ -284,7 +353,7 @@ export default function SheetGridStudio({
 
   const handleAddBatch = () => {
     if (fitInfo.singleSheetMax <= 0) {
-      showToast('Selected design is larger than the 11.5 × 17.5 in sheet');
+      showToast(`Selected design is larger than the ${paperInfo.name} sheet`);
       return;
     }
     const count = Math.min(500, Math.max(1, Number(copiesInput) || 1));
@@ -304,7 +373,7 @@ export default function SheetGridStudio({
     if (viewportW <= 768) {
       setMobileSheetTab('sheets');
     }
-    showToast(`Added ${count} ${count === 1 ? 'copy' : 'copies'} to 11.5×17.5" sheets`);
+    showToast(`Added ${count} ${count === 1 ? 'copy' : 'copies'} to ${paperInfo.name}`);
   };
 
   const handleSetBatchCopies = (batchId, nextCopies) => {
@@ -315,6 +384,141 @@ export default function SheetGridStudio({
     setBatches((prev) =>
       prev.map((b) => (b.id === batchId ? { ...b, copies: Math.min(500, Math.max(1, nextCopies)) } : b))
     );
+  };
+
+  const updateBatchField = (batchId, patch) => {
+    setBatches((prev) => prev.map((b) => (b.id === batchId ? { ...b, ...patch } : b)));
+  };
+
+  const updateBatchDesignSize = (batchId, axis, val, unitOverride) => {
+    setBatches((prev) =>
+      prev.map((b) => {
+        if (b.id !== batchId) return b;
+        const nextSnap = { ...(b.designSnapshot || DEFAULT_DESIGN) };
+        if (axis === 'width') nextSnap.width = Math.max(0.5, Number(val) || 1);
+        if (axis === 'height') nextSnap.height = Math.max(0.5, Number(val) || 1);
+        if (unitOverride) nextSnap.unit = unitOverride;
+        return { ...b, designSnapshot: nextSnap };
+      })
+    );
+  };
+
+  const inferCurrentSheetGrid = (pageIndex = 0) => {
+    const pg = (packResult.pages || [])[pageIndex];
+    if (pg?.gridCols && pg?.gridRows) {
+      return { cols: pg.gridCols, rows: pg.gridRows };
+    }
+    if (pg && pg.placements.length > 0) {
+      const maxCol = Math.max(...pg.placements.map((p) => p.col || 1));
+      const maxRow = Math.max(...pg.placements.map((p) => p.row || 1));
+      return { cols: Math.max(1, maxCol), rows: Math.max(1, maxRow) };
+    }
+    return {
+      cols: Math.max(1, Number(settings.customCols) || 2),
+      rows: Math.max(1, Number(settings.customRows) || 6),
+    };
+  };
+
+  const updateCopyOverride = (batchId, copyIndex, patch) => {
+    if ((patch.customCol !== undefined || patch.customRow !== undefined) && settings.gridLayoutMode !== 'custom') {
+      const inferred = inferCurrentSheetGrid(0);
+      setSettings((s) => ({
+        ...s,
+        gridLayoutMode: 'custom',
+        customCols: inferred.cols,
+        customRows: inferred.rows,
+      }));
+    }
+    setBatches((prev) =>
+      prev.map((b) => {
+        if (b.id !== batchId) return b;
+        const nextOv = { ...(b.copyOverrides || {}) };
+        const existing = nextOv[copyIndex] || {};
+        nextOv[copyIndex] = {
+          ...existing,
+          ...patch,
+          productPatch: patch.productPatch
+            ? { ...(existing.productPatch || {}), ...patch.productPatch }
+            : existing.productPatch,
+        };
+        return { ...b, copyOverrides: nextOv };
+      })
+    );
+  };
+
+  const resetCopyOverride = (batchId, copyIndex) => {
+    setBatches((prev) =>
+      prev.map((b) => {
+        if (b.id !== batchId) return b;
+        const nextOv = { ...(b.copyOverrides || {}) };
+        delete nextOv[copyIndex];
+        return { ...b, copyOverrides: nextOv };
+      })
+    );
+  };
+
+  const handleSelectPaperPreset = (presetId) => {
+    const savedMatch = savedPaperSizes.find((p) => p.id === presetId);
+    if (savedMatch) {
+      setPaperPresetName(savedMatch.name);
+      setSettings((s) => ({
+        ...s,
+        paperPresetId: savedMatch.id,
+        customPaperWidth: savedMatch.width,
+        customPaperHeight: savedMatch.height,
+        customPaperUnit: savedMatch.unit,
+      }));
+      return;
+    }
+    const std = SHEET_PAPER_PRESETS.find((p) => p.id === presetId);
+    if (std) {
+      setSettings((s) => ({
+        ...s,
+        paperPresetId: std.id,
+        ...(std.id !== 'custom'
+          ? {
+              customPaperWidth: std.width,
+              customPaperHeight: std.height,
+              customPaperUnit: std.unit,
+            }
+          : {}),
+      }));
+    }
+  };
+
+  const handleSaveCustomPaperSize = () => {
+    if (!setSavedPaperSizes) return;
+    const w = Math.max(0.5, Number(settings.customPaperWidth) || 1);
+    const h = Math.max(0.5, Number(settings.customPaperHeight) || 1);
+    const unit = settings.customPaperUnit || 'in';
+    const cleanName = paperPresetName.trim() || `Paper (${w}×${h} ${unit})`;
+    const activeSaved = savedPaperSizes.find((p) => p.id === settings.paperPresetId);
+    const targetId = activeSaved ? activeSaved.id : `paper-${Date.now()}`;
+    const entry = {
+      id: targetId,
+      name: cleanName,
+      width: w,
+      height: h,
+      unit,
+    };
+    setSavedPaperSizes((prev) => {
+      const exists = prev.some((p) => p.id === targetId);
+      if (exists) return prev.map((p) => (p.id === targetId ? entry : p));
+      return [entry, ...prev];
+    });
+    setSettings((s) => ({ ...s, paperPresetId: targetId }));
+    setPaperPresetName(cleanName);
+    showToast(activeSaved ? `Updated paper "${cleanName}"` : `Saved paper "${cleanName}"`);
+  };
+
+  const handleDeleteSavedPaper = (paperId) => {
+    if (!setSavedPaperSizes) return;
+    setSavedPaperSizes((prev) => prev.filter((p) => p.id !== paperId));
+    if (settings.paperPresetId === paperId) {
+      setSettings((s) => ({ ...s, paperPresetId: 'custom' }));
+      setPaperPresetName('');
+    }
+    showToast('Deleted saved paper size');
   };
 
   const handleDownloadSheetPng = async () => {
@@ -332,14 +536,14 @@ export default function SheetGridStudio({
         const pg = renderedPages[i];
         const fileName =
           renderedPages.length === 1
-            ? `print-sheet-11.5x17.5in-${pg.orientation}.png`
-            : `print-sheet-11.5x17.5in-sheet-${i + 1}-of-${renderedPages.length}.png`;
+            ? `print-sheet-${pg.pageWIn}x${pg.pageHIn}in-${pg.orientation}.png`
+            : `print-sheet-${pg.pageWIn}x${pg.pageHIn}in-sheet-${i + 1}-of-${renderedPages.length}.png`;
         await saveBlobFile(pg.blob, fileName, 'image/png');
       }
       showToast(
         renderedPages.length === 1
-          ? 'Downloaded 11.5×17.5" sheet PNG'
-          : `Downloaded ${renderedPages.length} sheet PNGs (11.5×17.5")`
+          ? `Downloaded ${paperInfo.name} sheet PNG`
+          : `Downloaded ${renderedPages.length} sheet PNGs`
       );
     } catch (err) {
       console.error(err);
@@ -360,8 +564,8 @@ export default function SheetGridStudio({
       const count = packResult.pages?.length || 1;
       showToast(
         count > 1
-          ? `Saved ${count} sheets (11.5×17.5") as PDF`
-          : 'Saved 11.5×17.5" sheet as PDF'
+          ? `Saved ${count} sheets (${paperInfo.name}) as PDF`
+          : `Saved ${paperInfo.name} sheet as PDF`
       );
     } catch (err) {
       console.error(err);
@@ -371,10 +575,14 @@ export default function SheetGridStudio({
     }
   };
 
-  // Preview screen dimensions helper for each 11.5:17.5 sheet
-  const getPagePreviewMetrics = (orientation) => {
-    const wIn = orientation === 'landscape' ? SHEET_HEIGHT_IN : SHEET_WIDTH_IN;
-    const hIn = orientation === 'landscape' ? SHEET_WIDTH_IN : SHEET_HEIGHT_IN;
+  // Preview screen dimensions helper for any paper size & orientation
+  const getPagePreviewMetrics = (pageWInOverride, pageHInOverride) => {
+    const wIn =
+      pageWInOverride ||
+      (resolvedOrientation === 'landscape' ? paperInfo.baseHIn : paperInfo.baseWIn);
+    const hIn =
+      pageHInOverride ||
+      (resolvedOrientation === 'landscape' ? paperInfo.baseWIn : paperInfo.baseHIn);
     const maxStageW = viewportW <= 768 ? Math.max(240, Math.min(680, viewportW - 56)) : 680;
     const maxStageH = viewportW <= 768 ? 460 : 700;
     const scalePxPerIn = Math.min(maxStageW / wIn, maxStageH / hIn);
@@ -390,10 +598,17 @@ export default function SheetGridStudio({
   const pages = packResult.pages || [];
   const showNextReadySheet = pages.length > 0 && fitInfo.lastPageIsFull && fitInfo.singleSheetMax > 0;
   const visibleSheetCount = pages.length === 0 ? 1 : pages.length + (showNextReadySheet ? 1 : 0);
-  const setupMetrics = getPagePreviewMetrics(resolvedOrientation);
+  const setupMetrics = getPagePreviewMetrics(resolvedPageWIn, resolvedPageHIn);
   const previewWIn = setupMetrics.wIn;
   const previewHIn = setupMetrics.hIn;
   const totalPlaced = packResult.placements.length;
+  const selectedPlaced = packResult.placements.find((p) => p.uid === selectedSlotUid) || null;
+  const selectedBatchObj = selectedPlaced
+    ? batches.find((b) => b.id === selectedPlaced.batchId) || null
+    : null;
+  const isCustomPaperActive =
+    settings.paperPresetId === 'custom' ||
+    savedPaperSizes.some((p) => p.id === settings.paperPresetId);
 
   return (
     <>
@@ -404,7 +619,7 @@ export default function SheetGridStudio({
           <div className={`panel mobile-panel ${mobileSheetTab === 'add' ? 'mobile-active' : ''}`}>
             <div className="panel-header">
               <h2 className="panel-title">
-                <Plus size={16} color="#2563EB" /> Add Design to 11.5×17.5&quot; Sheet
+                <Plus size={16} color="#2563EB" /> Add Design to Print Sheet
               </h2>
               <span className="panel-badge">
                 {candidateInches.wIn.toFixed(2)} × {candidateInches.hIn.toFixed(2)} in
@@ -612,7 +827,7 @@ export default function SheetGridStudio({
                   }}
                 >
                   {fitInfo.singleSheetMax === 0
-                    ? 'Design larger than 11.5×17.5" sheet'
+                    ? `Design larger than ${paperInfo.name} sheet`
                     : fitInfo.lastPageIsFull
                       ? `Sheet ${fitInfo.activePageNumber - 1} full · Fits Sheet ${fitInfo.activePageNumber}: ${fitInfo.maxCopies}`
                       : `Fits rest of Sheet ${fitInfo.activePageNumber}: ${fitInfo.maxCopies}`}
@@ -682,7 +897,9 @@ export default function SheetGridStudio({
                   className="btn btn-sm btn-danger-ghost"
                   onClick={() => {
                     setBatches([]);
-                    showToast('Cleared 11.5×17.5" sheet');
+                    setSelectedSlotUid(null);
+                    setExpandedBatchId(null);
+                    showToast(`Cleared ${paperInfo.name} sheet`);
                   }}
                 >
                   <Trash2 size={13} /> Clear
@@ -697,69 +914,551 @@ export default function SheetGridStudio({
               </div>
             ) : (
               <div className="sheet-items-list">
-                {batches.map((b) => (
-                  <div key={b.id} className="sheet-item-row">
-                    <img
-                      src={b.productData.photo}
-                      alt={b.productData.article}
-                      className="sheet-item-thumb"
-                    />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 700,
-                          color: '#0F172A',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {b.productData.article} • {b.productData.colourName} •{' '}
-                        {b.productData.currency || '₹'}
-                        {b.productData.mrp}
+                {batches.map((b) => {
+                  const isExpanded = expandedBatchId === b.id;
+                  const batchOvCount = Object.keys(b.copyOverrides || {}).length;
+                  const batchPlacements = packResult.placements.filter((p) => p.batchId === b.id);
+                  const visibleCopyCount = Math.min(b.copies, 48);
+                  return (
+                    <div key={b.id} className="sheet-item-card">
+                      <div className="sheet-item-row">
+                        <img
+                          src={b.productData.photo}
+                          alt={b.productData.article}
+                          className="sheet-item-thumb"
+                        />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontSize: 12,
+                              fontWeight: 700,
+                              color: '#0F172A',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {b.productData.article} • {b.productData.colourName} •{' '}
+                            {b.productData.currency || '₹'}
+                            {b.productData.mrp}
+                          </div>
+                          <div style={{ fontSize: 11, color: '#64748B' }}>
+                            {b.designName} ({b.designSnapshot.width}×{b.designSnapshot.height}{' '}
+                            {b.designSnapshot.unit})
+                            {(b.startCol || b.startRow || batchOvCount > 0) && (
+                              <span style={{ color: '#2563EB', fontWeight: 600 }}>
+                                {' '}
+                                • C{b.startCol || 1}·R{b.startRow || 1}
+                                {batchOvCount > 0 ? ` • ${batchOvCount} custom` : ''}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <CopiesStepper
+                          value={b.copies}
+                          min={1}
+                          max={500}
+                          onChange={(nextCopies) => handleSetBatchCopies(b.id, nextCopies)}
+                          onDecrementBelowMin={() => handleSetBatchCopies(b.id, 0)}
+                          inputLabel={`Copies for ${b.productData.article || 'label'}`}
+                        />
+
+                        <button
+                          type="button"
+                          className={`icon-btn ${isExpanded ? 'active' : ''}`}
+                          title="Edit batch grid position, size, and per-label column/row"
+                          onClick={() => setExpandedBatchId(isExpanded ? null : b.id)}
+                        >
+                          <PenLine size={13} />
+                        </button>
+
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          title="Remove batch"
+                          onClick={() => {
+                            if (expandedBatchId === b.id) setExpandedBatchId(null);
+                            if (selectedPlaced?.batchId === b.id) setSelectedSlotUid(null);
+                            setBatches((prev) => prev.filter((item) => item.id !== b.id));
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
                       </div>
-                      <div style={{ fontSize: 11, color: '#64748B' }}>
-                        {b.designName} ({b.designSnapshot.width}×{b.designSnapshot.height}{' '}
-                        {b.designSnapshot.unit})
-                      </div>
+
+                      {isExpanded && (
+                        <div className="batch-expand-panel">
+                          <div className="batch-expand-grid">
+                            <div>
+                              <label className="mini-label">Start Col</label>
+                              <input
+                                type="number"
+                                min="1"
+                                max="20"
+                                className="input input-compact"
+                                value={b.startCol || 1}
+                                onChange={(e) => {
+                                  if (settings.gridLayoutMode !== 'custom') {
+                                    const inferred = inferCurrentSheetGrid(0);
+                                    setSettings((s) => ({
+                                      ...s,
+                                      gridLayoutMode: 'custom',
+                                      customCols: inferred.cols,
+                                      customRows: inferred.rows,
+                                    }));
+                                  }
+                                  updateBatchField(b.id, {
+                                    startCol: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
+                                  });
+                                }}
+                              />
+                            </div>
+                            <div>
+                              <label className="mini-label">Start Row</label>
+                              <input
+                                type="number"
+                                min="1"
+                                max="30"
+                                className="input input-compact"
+                                value={b.startRow || 1}
+                                onChange={(e) => {
+                                  if (settings.gridLayoutMode !== 'custom') {
+                                    const inferred = inferCurrentSheetGrid(0);
+                                    setSettings((s) => ({
+                                      ...s,
+                                      gridLayoutMode: 'custom',
+                                      customCols: inferred.cols,
+                                      customRows: inferred.rows,
+                                    }));
+                                  }
+                                  updateBatchField(b.id, {
+                                    startRow: Math.max(1, Math.min(30, Number(e.target.value) || 1)),
+                                  });
+                                }}
+                              />
+                            </div>
+                            <div>
+                              <label className="mini-label">Label W</label>
+                              <input
+                                type="number"
+                                min="0.5"
+                                step="0.1"
+                                className="input input-compact"
+                                value={b.designSnapshot?.width ?? 14}
+                                onChange={(e) => updateBatchDesignSize(b.id, 'width', e.target.value)}
+                              />
+                            </div>
+                            <div>
+                              <label className="mini-label">Label H</label>
+                              <input
+                                type="number"
+                                min="0.5"
+                                step="0.1"
+                                className="input input-compact"
+                                value={b.designSnapshot?.height ?? 7}
+                                onChange={(e) => updateBatchDesignSize(b.id, 'height', e.target.value)}
+                              />
+                            </div>
+                            <div>
+                              <label className="mini-label">Unit</label>
+                              <select
+                                className="select input-compact"
+                                value={b.designSnapshot?.unit || 'cm'}
+                                onChange={(e) =>
+                                  updateBatchDesignSize(b.id, null, null, e.target.value)
+                                }
+                              >
+                                <option value="cm">cm</option>
+                                <option value="mm">mm</option>
+                                <option value="in">in</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="batch-copy-header">
+                            <span>Per-Label Column / Row &amp; Text Overrides</span>
+                            <span className="field-hint">or click any label on sheet</span>
+                          </div>
+
+                          <div className="batch-copy-list">
+                            {Array.from({ length: visibleCopyCount }, (_, copyIndex) => {
+                              const placedMatch = batchPlacements.find(
+                                (p) => p.copyIndex === copyIndex
+                              );
+                              const ov = (b.copyOverrides || {})[copyIndex] || {};
+                              const effectiveCol = ov.customCol ?? placedMatch?.col ?? 1;
+                              const effectiveRow = ov.customRow ?? placedMatch?.row ?? 1;
+                              const effArt =
+                                ov.productPatch?.article ?? b.productData.article ?? '';
+                              const effMrp = ov.productPatch?.mrp ?? b.productData.mrp ?? '';
+                              const isRot = ov.rotated ?? placedMatch?.rotated ?? false;
+                              const hasOverride =
+                                ov.customCol !== undefined ||
+                                ov.customRow !== undefined ||
+                                ov.customPage !== undefined ||
+                                ov.rotated !== undefined ||
+                                Boolean(ov.productPatch);
+                              return (
+                                <div key={`${b.id}-copy-${copyIndex}`} className="batch-copy-row">
+                                  <button
+                                    type="button"
+                                    className={`copy-index-pill ${
+                                      placedMatch && selectedSlotUid === placedMatch.uid
+                                        ? 'active'
+                                        : ''
+                                    }`}
+                                    title="Select this label on the sheet"
+                                    onClick={() => {
+                                      if (placedMatch) setSelectedSlotUid(placedMatch.uid);
+                                    }}
+                                  >
+                                    #{copyIndex + 1}
+                                  </button>
+                                  <label className="col-row-field" title="Column (1-20)">
+                                    <span>C</span>
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      max="20"
+                                      className="input input-compact"
+                                      value={effectiveCol}
+                                      onChange={(e) =>
+                                        updateCopyOverride(b.id, copyIndex, {
+                                          customCol: Math.max(
+                                            1,
+                                            Math.min(20, Number(e.target.value) || 1)
+                                          ),
+                                        })
+                                      }
+                                    />
+                                  </label>
+                                  <label className="col-row-field" title="Row (1-30)">
+                                    <span>R</span>
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      max="30"
+                                      className="input input-compact"
+                                      value={effectiveRow}
+                                      onChange={(e) =>
+                                        updateCopyOverride(b.id, copyIndex, {
+                                          customRow: Math.max(
+                                            1,
+                                            Math.min(30, Number(e.target.value) || 1)
+                                          ),
+                                        })
+                                      }
+                                    />
+                                  </label>
+                                  <input
+                                    type="text"
+                                    className="input input-compact"
+                                    style={{ flex: 1, minWidth: 62 }}
+                                    placeholder="Art No"
+                                    value={effArt}
+                                    onChange={(e) =>
+                                      updateCopyOverride(b.id, copyIndex, {
+                                        productPatch: { article: e.target.value },
+                                      })
+                                    }
+                                  />
+                                  <input
+                                    type="text"
+                                    className="input input-compact"
+                                    style={{ width: 54 }}
+                                    placeholder="MRP"
+                                    value={effMrp}
+                                    onChange={(e) =>
+                                      updateCopyOverride(b.id, copyIndex, {
+                                        productPatch: { mrp: e.target.value },
+                                      })
+                                    }
+                                  />
+                                  <button
+                                    type="button"
+                                    className={`icon-btn ${isRot ? 'active' : ''}`}
+                                    title="Rotate this label 90°"
+                                    onClick={() =>
+                                      updateCopyOverride(b.id, copyIndex, { rotated: !isRot })
+                                    }
+                                  >
+                                    <RotateCw size={12} />
+                                  </button>
+                                  {hasOverride && (
+                                    <button
+                                      type="button"
+                                      className="icon-btn"
+                                      title="Reset this label to batch defaults"
+                                      onClick={() => resetCopyOverride(b.id, copyIndex)}
+                                    >
+                                      <X size={12} />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            {b.copies > 48 && (
+                              <div className="field-hint" style={{ paddingTop: 4 }}>
+                                Showing copies #1–#48. Click any placed label directly on the sheet
+                                preview to edit copies #49–#{b.copies}.
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
-
-                    <CopiesStepper
-                      value={b.copies}
-                      min={1}
-                      max={500}
-                      onChange={(nextCopies) => handleSetBatchCopies(b.id, nextCopies)}
-                      onDecrementBelowMin={() => handleSetBatchCopies(b.id, 0)}
-                      inputLabel={`Copies for ${b.productData.article || 'label'}`}
-                    />
-
-                    <button
-                      type="button"
-                      className="icon-btn danger"
-                      title="Remove batch"
-                      onClick={() =>
-                        setBatches((prev) => prev.filter((item) => item.id !== b.id))
-                      }
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
 
-          {/* 3. 11.5 x 17.5 in Page Settings */}
+          {/* 3. Multi-Size Paper, Custom Col/Row Grid & Page Settings */}
           <div className={`panel mobile-panel ${mobileSheetTab === 'queue' ? 'mobile-active' : ''}`}>
             <div className="panel-header">
               <h2 className="panel-title">
-                <FileSpreadsheet size={16} color="#2563EB" /> 11.5 × 17.5 in Sheet Setup
+                <FileSpreadsheet size={16} color="#2563EB" /> Print Sheet Setup
               </h2>
               <span className="panel-badge">
                 {previewWIn} × {previewHIn} in
               </span>
             </div>
+
+            <div className="field">
+              <div className="field-label">
+                <span>Paper Size</span>
+                {!isCustomPaperActive && (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => setSettings((s) => ({ ...s, paperPresetId: 'custom' }))}
+                  >
+                    Customize / Save
+                  </button>
+                )}
+              </div>
+              <select
+                className="select"
+                value={settings.paperPresetId || '11.5x17.5'}
+                onChange={(e) => handleSelectPaperPreset(e.target.value)}
+              >
+                <optgroup label="Standard &amp; Print Sheets">
+                  {SHEET_PAPER_PRESETS.filter((p) => p.id !== 'custom').map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.width} × {p.height} {p.unit})
+                    </option>
+                  ))}
+                </optgroup>
+                {savedPaperSizes.length > 0 && (
+                  <optgroup label="Saved Custom Papers">
+                    {savedPaperSizes.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.width} × {p.height} {p.unit})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <option value="custom">Custom Paper Size…</option>
+              </select>
+            </div>
+
+            {isCustomPaperActive && (
+              <div className="custom-paper-box field">
+                <div className="custom-paper-dims">
+                  <div>
+                    <label className="mini-label">Width</label>
+                    <input
+                      type="number"
+                      min="0.5"
+                      step="0.1"
+                      className="input input-compact"
+                      value={settings.customPaperWidth}
+                      onChange={(e) =>
+                        setSettings((s) => ({
+                          ...s,
+                          customPaperWidth: Math.max(0.5, Number(e.target.value) || 1),
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="mini-label">Height</label>
+                    <input
+                      type="number"
+                      min="0.5"
+                      step="0.1"
+                      className="input input-compact"
+                      value={settings.customPaperHeight}
+                      onChange={(e) =>
+                        setSettings((s) => ({
+                          ...s,
+                          customPaperHeight: Math.max(0.5, Number(e.target.value) || 1),
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="mini-label">Unit</label>
+                    <select
+                      className="select input-compact"
+                      value={settings.customPaperUnit || 'in'}
+                      onChange={(e) => {
+                        const nextUnit = e.target.value;
+                        setSettings((s) => {
+                          const prevUnit = s.customPaperUnit || 'in';
+                          return {
+                            ...s,
+                            customPaperUnit: nextUnit,
+                            customPaperWidth: convertPaperUnit(
+                              s.customPaperWidth,
+                              prevUnit,
+                              nextUnit
+                            ),
+                            customPaperHeight: convertPaperUnit(
+                              s.customPaperHeight,
+                              prevUnit,
+                              nextUnit
+                            ),
+                          };
+                        });
+                      }}
+                    >
+                      <option value="in">in</option>
+                      <option value="mm">mm</option>
+                      <option value="cm">cm</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="custom-paper-save-row">
+                  <input
+                    type="text"
+                    className="input input-compact"
+                    style={{ flex: 1, minWidth: 0 }}
+                    placeholder="Paper preset name (e.g. 12×18 Art Card)"
+                    value={paperPresetName}
+                    onChange={(e) => setPaperPresetName(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    onClick={handleSaveCustomPaperSize}
+                  >
+                    <BookmarkPlus size={13} />{' '}
+                    {savedPaperSizes.some((p) => p.id === settings.paperPresetId)
+                      ? 'Update'
+                      : 'Save Size'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {savedPaperSizes.length > 0 && (
+              <div className="saved-paper-list field">
+                {savedPaperSizes.map((sp) => (
+                  <div
+                    key={sp.id}
+                    className={`saved-paper-chip ${
+                      settings.paperPresetId === sp.id ? 'active' : ''
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      className="saved-paper-load"
+                      onClick={() => handleSelectPaperPreset(sp.id)}
+                    >
+                      {sp.name} ({sp.width}×{sp.height} {sp.unit})
+                    </button>
+                    <button
+                      type="button"
+                      className="saved-paper-del"
+                      title={`Delete ${sp.name}`}
+                      onClick={() => handleDeleteSavedPaper(sp.id)}
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="field">
+              <div className="field-label">
+                <span>Grid Arrangement (Col × Row)</span>
+                <span className="field-hint">
+                  {settings.gridLayoutMode === 'custom'
+                    ? `${settings.customCols || 2} × ${settings.customRows || 6}`
+                    : 'Auto Fit'}
+                </span>
+              </div>
+              <div className="segmented-2">
+                <button
+                  type="button"
+                  className={`seg-btn ${settings.gridLayoutMode !== 'custom' ? 'active' : ''}`}
+                  onClick={() => setSettings((s) => ({ ...s, gridLayoutMode: 'auto' }))}
+                >
+                  Auto Fit
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${settings.gridLayoutMode === 'custom' ? 'active' : ''}`}
+                  onClick={() => {
+                    const inferred = batches.length > 0 ? inferCurrentSheetGrid(0) : null;
+                    setSettings((s) => ({
+                      ...s,
+                      gridLayoutMode: 'custom',
+                      customCols: s.customCols || inferred?.cols || 2,
+                      customRows: s.customRows || inferred?.rows || 6,
+                    }));
+                  }}
+                >
+                  Custom Col × Row
+                </button>
+              </div>
+            </div>
+
+            {settings.gridLayoutMode === 'custom' && (
+              <div className="custom-grid-controls field">
+                <div className="grid-2">
+                  <div>
+                    <label className="mini-label">Columns</label>
+                    <CopiesStepper
+                      value={settings.customCols || 2}
+                      min={1}
+                      max={20}
+                      onChange={(val) =>
+                        setSettings((s) => ({
+                          ...s,
+                          customCols: Math.max(1, Math.min(20, val)),
+                        }))
+                      }
+                      inputLabel="Grid columns"
+                    />
+                  </div>
+                  <div>
+                    <label className="mini-label">Rows</label>
+                    <CopiesStepper
+                      value={settings.customRows || 6}
+                      min={1}
+                      max={30}
+                      onChange={(val) =>
+                        setSettings((s) => ({
+                          ...s,
+                          customRows: Math.max(1, Math.min(30, val)),
+                        }))
+                      }
+                      inputLabel="Grid rows"
+                    />
+                  </div>
+                </div>
+                <div className="field-hint" style={{ marginTop: 6 }}>
+                  {Math.max(1, Number(settings.customCols) || 2) *
+                    Math.max(1, Number(settings.customRows) || 6)}{' '}
+                  slots/sheet • Tap any label on preview to assign its exact Col &amp; Row.
+                </div>
+              </div>
+            )}
 
             <div className="field">
               <label className="field-label">Page Orientation</label>
@@ -892,16 +1591,153 @@ export default function SheetGridStudio({
                     ? 'Exporting…'
                     : pages.length > 1
                       ? `Download ${pages.length} Sheet PNGs`
-                      : 'Download 11.5×17.5 PNG'}
+                      : 'Download Sheet PNG'}
                 </button>
               </div>
             </div>
 
-            <div className="sheet-pages-viewport">
+            {selectedPlaced && selectedBatchObj && (
+              <div className="slot-inspector-bar">
+                <div className="slot-inspector-top">
+                  <div className="slot-inspector-title">
+                    <PenLine size={13} color="#2563EB" />
+                    <span>
+                      Copy #{selectedPlaced.copyIndex + 1} •{' '}
+                      {selectedPlaced.productData?.article || 'Untitled'}
+                    </span>
+                    <span className="panel-badge">
+                      Sheet {selectedPlaced.pageIndex + 1} • Col {selectedPlaced.col}, Row{' '}
+                      {selectedPlaced.row}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        resetCopyOverride(selectedPlaced.batchId, selectedPlaced.copyIndex)
+                      }
+                    >
+                      Reset Slot
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Close label editor"
+                      onClick={() => setSelectedSlotUid(null)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="slot-inspector-fields">
+                  <label className="slot-mini-field">
+                    <span>Col</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="20"
+                      className="input input-compact"
+                      value={selectedPlaced.col || 1}
+                      onChange={(e) =>
+                        updateCopyOverride(selectedPlaced.batchId, selectedPlaced.copyIndex, {
+                          customCol: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="slot-mini-field">
+                    <span>Row</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="30"
+                      className="input input-compact"
+                      value={selectedPlaced.row || 1}
+                      onChange={(e) =>
+                        updateCopyOverride(selectedPlaced.batchId, selectedPlaced.copyIndex, {
+                          customRow: Math.max(1, Math.min(30, Number(e.target.value) || 1)),
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="slot-mini-field">
+                    <span>Sheet #</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="20"
+                      className="input input-compact"
+                      value={(selectedPlaced.pageIndex ?? 0) + 1}
+                      onChange={(e) =>
+                        updateCopyOverride(selectedPlaced.batchId, selectedPlaced.copyIndex, {
+                          customPage: Math.max(0, (Number(e.target.value) || 1) - 1),
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="slot-mini-field slot-mini-wide">
+                    <span>Art No.</span>
+                    <input
+                      type="text"
+                      className="input input-compact"
+                      value={selectedPlaced.productData?.article || ''}
+                      onChange={(e) =>
+                        updateCopyOverride(selectedPlaced.batchId, selectedPlaced.copyIndex, {
+                          productPatch: { article: e.target.value },
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="slot-mini-field slot-mini-wide">
+                    <span>Colour</span>
+                    <input
+                      type="text"
+                      className="input input-compact"
+                      value={selectedPlaced.productData?.colourName || ''}
+                      onChange={(e) =>
+                        updateCopyOverride(selectedPlaced.batchId, selectedPlaced.copyIndex, {
+                          productPatch: { colourName: e.target.value },
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="slot-mini-field">
+                    <span>MRP</span>
+                    <input
+                      type="text"
+                      className="input input-compact"
+                      value={selectedPlaced.productData?.mrp || ''}
+                      onChange={(e) =>
+                        updateCopyOverride(selectedPlaced.batchId, selectedPlaced.copyIndex, {
+                          productPatch: { mrp: e.target.value },
+                        })
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${selectedPlaced.rotated ? 'btn-soft' : ''}`}
+                    style={{ alignSelf: 'flex-end' }}
+                    onClick={() =>
+                      updateCopyOverride(selectedPlaced.batchId, selectedPlaced.copyIndex, {
+                        rotated: !selectedPlaced.rotated,
+                      })
+                    }
+                  >
+                    <RotateCw size={12} /> {selectedPlaced.rotated ? 'Rotated 90°' : 'Rotate 90°'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="sheet-pages-viewport" onClick={() => setSelectedSlotUid(null)}>
               {pages.length === 0 ? (
                 <div className="sheet-page-wrap">
                   <div className="sheet-page-label">
-                    Sheet 1 • {setupMetrics.wIn} × {setupMetrics.hIn} in ({resolvedOrientation})
+                    Sheet 1 • {paperInfo.name} ({setupMetrics.wIn} × {setupMetrics.hIn} in,{' '}
+                    {resolvedOrientation})
                   </div>
                   <div
                     style={{
@@ -943,13 +1779,13 @@ export default function SheetGridStudio({
                     >
                       <Grid size={36} color="#94A3B8" />
                       <h3 style={{ margin: '10px 0 6px', color: '#0F172A', fontSize: 16 }}>
-                        11.5 × 17.5 inch Print Sheet Ready
+                        {paperInfo.name} ({setupMetrics.wIn} × {setupMetrics.hIn} in) Sheet Ready
                       </h3>
                       <p style={{ margin: 0, fontSize: 13, maxWidth: 340, lineHeight: 1.5 }}>
-                        Select a saved design on the left, enter Art Number, Col, MRP, Manufactured
-                        By &amp; Date of Mfg, choose copies ({fitInfo.maxCopies} fit per sheet), and
-                        click <strong>Add to Sheet</strong>. Extra labels continue automatically on new
-                        sheets.
+                        Select a saved design and paper size (A1–A6, 11.5×17.5, or Custom), enter
+                        Art Number, Col, MRP, choose copies ({fitInfo.maxCopies} fit per sheet), and
+                        click <strong>Add to Sheet</strong>. Click any placed label to edit its
+                        Column &amp; Row.
                       </p>
                     </div>
                   </div>
@@ -957,15 +1793,17 @@ export default function SheetGridStudio({
               ) : (
                 <>
                   {pages.map((pg, idx) => {
-                    const metrics = getPagePreviewMetrics(pg.orientation);
+                    const metrics = getPagePreviewMetrics(pg.pageWIn, pg.pageHIn);
                     const isLastPopulated = idx === pages.length - 1;
                     const sheetFullBadge =
                       !isLastPopulated || fitInfo.lastPageIsFull ? ' • Full' : '';
+                    const gridBadge =
+                      pg.gridCols && pg.gridRows ? ` • ${pg.gridCols}×${pg.gridRows} grid` : '';
                     return (
                       <div key={`sheet-page-${pg.pageIndex}`} className="sheet-page-wrap">
                         <div className="sheet-page-label">
                           Sheet {idx + 1} of {visibleSheetCount} • {pg.pageWIn} × {pg.pageHIn} in (
-                          {pg.orientation}) • {pg.placements.length}{' '}
+                          {pg.orientation}){gridBadge} • {pg.placements.length}{' '}
                           {pg.placements.length === 1 ? 'label' : 'labels'}
                           {sheetFullBadge}
                         </div>
@@ -1000,6 +1838,8 @@ export default function SheetGridStudio({
                               placed={placed}
                               pxPerIn={metrics.pxPerIn}
                               showCutLines={settings.showCutLines}
+                              isSelected={selectedSlotUid === placed.uid}
+                              onSelect={setSelectedSlotUid}
                             />
                           ))}
                         </div>
