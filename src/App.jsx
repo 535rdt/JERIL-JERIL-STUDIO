@@ -817,6 +817,7 @@ export default function App() {
           savedPaperSizes={savedPaperSizes}
           setSavedPaperSizes={setSavedPaperSizes}
           savedDesigns={savedDesigns}
+          activeSavedDesignId={activeSavedDesignId}
           currentDesign={design}
           currentProduct={product}
           catalog={catalog}

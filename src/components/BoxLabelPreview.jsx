@@ -202,6 +202,7 @@ export function BoxLabelInner({
     const isDragging = interactive && draggingKey === partKey;
     const outside = interactive && isBoxOutsideLabel(box, logicalW, logicalH);
     const hasBg = box.bgColor && box.bgColor !== 'transparent';
+    const isMediaPart = partKey === 'photo' || partKey === 'secondaryPhoto';
 
     return (
       <div
@@ -218,7 +219,7 @@ export function BoxLabelInner({
           cursor: interactive ? (isDragging ? 'grabbing' : 'grab') : 'default',
           userSelect: 'none',
           touchAction: 'none',
-          zIndex: isDragging ? 30 : isSelected ? 20 : 2,
+          zIndex: isDragging ? 30 : isSelected ? 20 : isMediaPart ? 1 : 5,
           outline: interactive
             ? isSelected
               ? '1.5px solid #2563EB'

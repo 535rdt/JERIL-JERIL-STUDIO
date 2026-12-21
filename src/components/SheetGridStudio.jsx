@@ -168,6 +168,7 @@ export default function SheetGridStudio({
   savedPaperSizes = [],
   setSavedPaperSizes,
   savedDesigns,
+  activeSavedDesignId = null,
   currentDesign,
   currentProduct,
   catalog,
@@ -176,23 +177,27 @@ export default function SheetGridStudio({
   showToast,
 }) {
   const designChoices = useMemo(() => {
-    const list = (savedDesigns || []).map((sd) => ({
-      id: sd.id,
-      name: sd.name,
-      isSaved: true,
-      design: { ...DEFAULT_DESIGN, ...sd.design },
-    }));
-    list.push({
-      id: '__current__',
-      name: `Current Studio Design`,
-      isSaved: false,
-      design: { ...DEFAULT_DESIGN, ...currentDesign },
-    });
+    const list = [
+      {
+        id: '__current__',
+        name: 'Current Studio Design',
+        isSaved: false,
+        design: { ...DEFAULT_DESIGN, ...currentDesign },
+      },
+      ...(savedDesigns || []).map((sd) => ({
+        id: sd.id,
+        name: sd.name,
+        isSaved: true,
+        design: { ...DEFAULT_DESIGN, ...sd.design },
+      })),
+    ];
     return list;
   }, [savedDesigns, currentDesign]);
 
-  const [selectedDesignId, setSelectedDesignId] = useState(
-    () => designChoices[0]?.id || '__current__'
+  const [selectedDesignId, setSelectedDesignId] = useState(() =>
+    activeSavedDesignId && (savedDesigns || []).some((sd) => sd.id === activeSavedDesignId)
+      ? activeSavedDesignId
+      : '__current__'
   );
 
   // Keep selectedDesignId valid if savedDesigns changes
@@ -647,6 +652,35 @@ export default function SheetGridStudio({
                   </option>
                 ))}
               </select>
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: 8,
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 10,
+                  display: 'flex',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  overflow: 'hidden',
+                }}
+              >
+                <ProductCardPreview
+                  product={{
+                    ...DEFAULT_PRODUCT,
+                    ...currentProduct,
+                    ...draft,
+                    article: draft.article || currentProduct?.article || 'ART-01',
+                    colourName: draft.colourName || currentProduct?.colourName || 'White',
+                    mrp: draft.mrp || currentProduct?.mrp || '599',
+                    brandTitle: draft.brandTitle || currentProduct?.brandTitle || '',
+                    photo: draft.photo || currentProduct?.photo || '',
+                  }}
+                  design={candidateDesign}
+                  maxPreviewWidth={240}
+                  maxPreviewHeight={112}
+                />
+              </div>
               {savedDesigns.length === 0 && (
                 <div className="field-hint" style={{ marginTop: 4 }}>
                   Tip: Save custom designs in Single Card / Label to pick multiple saved sizes here.
@@ -1078,7 +1112,21 @@ export default function SheetGridStudio({
 
                           <div className="batch-copy-header">
                             <span>Per-Label Column / Row &amp; Text Overrides</span>
-                            <span className="field-hint">or click any label on sheet</span>
+                            <button
+                              type="button"
+                              className="link-btn"
+                              onClick={() => {
+                                updateBatchField(b.id, {
+                                  designName: activeDesignChoice?.name || 'Saved Design',
+                                  designSnapshot: JSON.parse(JSON.stringify(candidateDesign)),
+                                });
+                                showToast(
+                                  `Applied "${activeDesignChoice?.name || 'Selected Design'}" layout`
+                                );
+                              }}
+                            >
+                              Apply Selected Layout
+                            </button>
                           </div>
 
                           <div className="batch-copy-list">

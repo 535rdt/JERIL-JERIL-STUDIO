@@ -485,21 +485,7 @@ export async function drawBoxLabelOnCanvas(ctx, product, design, logicalW, logic
     qrImg = await loadImage(qrUrl);
   }
 
-  // 1. Brand Title
-  if (product.brandTitle?.trim() && layout.brandTitle?.visible !== false) {
-    const r = toRect(layout.brandTitle);
-    drawBoxBg(layout.brandTitle, r);
-    const fs = layout.brandTitle.fontSize || 28;
-    const align = layout.brandTitle.align || 'left';
-    ctx.fillStyle = layout.brandTitle.color || '#0B0F19';
-    ctx.font = `800 ${fs}px "Plus Jakarta Sans", Arial, sans-serif`;
-    ctx.textAlign = align;
-    ctx.textBaseline = 'middle';
-    const tx = align === 'center' ? r.x + r.w / 2 : align === 'right' ? r.x + r.w : r.x;
-    ctx.fillText(product.brandTitle.trim().toUpperCase(), tx, r.y + r.h / 2, r.w);
-  }
-
-  // 2. Main Photo
+  // 1 & 2. Background Media Layer (Main Photo & Side Photo drawn first so white margins never cover text)
   if (mainImg && layout.photo?.visible !== false) {
     const r = toRect(layout.photo);
     drawPhotoInBox(
@@ -517,7 +503,7 @@ export async function drawBoxLabelOnCanvas(ctx, product, design, logicalW, logic
     );
   }
 
-  // 3. Secondary Side Photo
+  // 2. Secondary Side Photo (also in background media layer)
   if (secImg && layout.secondaryPhoto?.visible !== false) {
     const r = toRect(layout.secondaryPhoto);
     drawBoxBg(layout.secondaryPhoto, r);
@@ -525,6 +511,20 @@ export async function drawBoxLabelOnCanvas(ctx, product, design, logicalW, logic
     const ih = secImg.naturalHeight || 100;
     const sc = Math.min(r.w / iw, r.h / ih);
     ctx.drawImage(secImg, r.x + (r.w - iw * sc) / 2, r.y + (r.h - ih * sc) / 2, iw * sc, ih * sc);
+  }
+
+  // 3. Brand Title (drawn above background photo layer)
+  if (product.brandTitle?.trim() && layout.brandTitle?.visible !== false) {
+    const r = toRect(layout.brandTitle);
+    drawBoxBg(layout.brandTitle, r);
+    const fs = layout.brandTitle.fontSize || 28;
+    const align = layout.brandTitle.align || 'left';
+    ctx.fillStyle = layout.brandTitle.color || '#0B0F19';
+    ctx.font = `800 ${fs}px "Plus Jakarta Sans", Arial, sans-serif`;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    const tx = align === 'center' ? r.x + r.w / 2 : align === 'right' ? r.x + r.w : r.x;
+    ctx.fillText(product.brandTitle.trim().toUpperCase(), tx, r.y + r.h / 2, r.w);
   }
 
   // 4, 5, 6. ART NO, COLOUR, MRP
