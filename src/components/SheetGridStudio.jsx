@@ -33,7 +33,7 @@ import { BoxLabelInner } from './BoxLabelPreview';
 import ProductCardPreview from './ProductCardPreview';
 import MfgDateField from './MfgDateField';
 import CatalogPickerModal from './CatalogPickerModal';
-import CopiesStepper from './CopiesStepper';
+import CopiesStepper, { NumericDraftInput } from './CopiesStepper';
 
 function mapCatalogItemToProductData(item, base) {
   return {
@@ -869,22 +869,15 @@ export default function SheetGridStudio({
               </div>
 
               <div className="inline-add">
-                <input
-                  id="sheet-copies-input"
-                  type="number"
+                <CopiesStepper
+                  inputId="sheet-copies-input"
+                  value={copiesInput}
                   min={fitInfo.singleSheetMax > 0 ? 1 : 0}
                   max={500}
                   disabled={fitInfo.singleSheetMax === 0}
-                  className="input"
-                  value={copiesInput}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    if (Number.isNaN(val)) {
-                      setCopiesInput(1);
-                    } else {
-                      setCopiesInput(Math.max(0, Math.min(500, Math.floor(val))));
-                    }
-                  }}
+                  disableDecrease={fitInfo.singleSheetMax === 0 || copiesInput <= 1}
+                  inputLabel="No. of Copies"
+                  onChange={(val) => setCopiesInput(val)}
                 />
                 <button
                   type="button"
@@ -1026,13 +1019,13 @@ export default function SheetGridStudio({
                           <div className="batch-expand-grid">
                             <div>
                               <label className="mini-label">Start Col</label>
-                              <input
-                                type="number"
-                                min="1"
-                                max="20"
+                              <NumericDraftInput
+                                min={1}
+                                max={20}
+                                ariaLabel="Start Col"
                                 className="input input-compact"
                                 value={b.startCol || 1}
-                                onChange={(e) => {
+                                onChange={(val) => {
                                   if (settings.gridLayoutMode !== 'custom') {
                                     const inferred = inferCurrentSheetGrid(0);
                                     setSettings((s) => ({
@@ -1042,21 +1035,19 @@ export default function SheetGridStudio({
                                       customRows: inferred.rows,
                                     }));
                                   }
-                                  updateBatchField(b.id, {
-                                    startCol: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
-                                  });
+                                  updateBatchField(b.id, { startCol: val });
                                 }}
                               />
                             </div>
                             <div>
                               <label className="mini-label">Start Row</label>
-                              <input
-                                type="number"
-                                min="1"
-                                max="30"
+                              <NumericDraftInput
+                                min={1}
+                                max={30}
+                                ariaLabel="Start Row"
                                 className="input input-compact"
                                 value={b.startRow || 1}
-                                onChange={(e) => {
+                                onChange={(val) => {
                                   if (settings.gridLayoutMode !== 'custom') {
                                     const inferred = inferCurrentSheetGrid(0);
                                     setSettings((s) => ({
@@ -1066,9 +1057,7 @@ export default function SheetGridStudio({
                                       customRows: inferred.rows,
                                     }));
                                   }
-                                  updateBatchField(b.id, {
-                                    startRow: Math.max(1, Math.min(30, Number(e.target.value) || 1)),
-                                  });
+                                  updateBatchField(b.id, { startRow: val });
                                 }}
                               />
                             </div>
@@ -1165,37 +1154,27 @@ export default function SheetGridStudio({
                                   </button>
                                   <label className="col-row-field" title="Column (1-20)">
                                     <span>C</span>
-                                    <input
-                                      type="number"
-                                      min="1"
-                                      max="20"
+                                    <NumericDraftInput
+                                      min={1}
+                                      max={20}
+                                      ariaLabel={`Column for copy ${copyIndex + 1}`}
                                       className="input input-compact"
                                       value={effectiveCol}
-                                      onChange={(e) =>
-                                        updateCopyOverride(b.id, copyIndex, {
-                                          customCol: Math.max(
-                                            1,
-                                            Math.min(20, Number(e.target.value) || 1)
-                                          ),
-                                        })
+                                      onChange={(val) =>
+                                        updateCopyOverride(b.id, copyIndex, { customCol: val })
                                       }
                                     />
                                   </label>
                                   <label className="col-row-field" title="Row (1-30)">
                                     <span>R</span>
-                                    <input
-                                      type="number"
-                                      min="1"
-                                      max="30"
+                                    <NumericDraftInput
+                                      min={1}
+                                      max={30}
+                                      ariaLabel={`Row for copy ${copyIndex + 1}`}
                                       className="input input-compact"
                                       value={effectiveRow}
-                                      onChange={(e) =>
-                                        updateCopyOverride(b.id, copyIndex, {
-                                          customRow: Math.max(
-                                            1,
-                                            Math.min(30, Number(e.target.value) || 1)
-                                          ),
-                                        })
+                                      onChange={(val) =>
+                                        updateCopyOverride(b.id, copyIndex, { customRow: val })
                                       }
                                     />
                                   </label>
@@ -1682,45 +1661,45 @@ export default function SheetGridStudio({
                 <div className="slot-inspector-fields">
                   <label className="slot-mini-field">
                     <span>Col</span>
-                    <input
-                      type="number"
-                      min="1"
-                      max="20"
+                    <NumericDraftInput
+                      min={1}
+                      max={20}
+                      ariaLabel="Selected slot column"
                       className="input input-compact"
                       value={selectedPlaced.col || 1}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         updateCopyOverride(selectedPlaced.batchId, selectedPlaced.copyIndex, {
-                          customCol: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
+                          customCol: val,
                         })
                       }
                     />
                   </label>
                   <label className="slot-mini-field">
                     <span>Row</span>
-                    <input
-                      type="number"
-                      min="1"
-                      max="30"
+                    <NumericDraftInput
+                      min={1}
+                      max={30}
+                      ariaLabel="Selected slot row"
                       className="input input-compact"
                       value={selectedPlaced.row || 1}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         updateCopyOverride(selectedPlaced.batchId, selectedPlaced.copyIndex, {
-                          customRow: Math.max(1, Math.min(30, Number(e.target.value) || 1)),
+                          customRow: val,
                         })
                       }
                     />
                   </label>
                   <label className="slot-mini-field">
                     <span>Sheet #</span>
-                    <input
-                      type="number"
-                      min="1"
-                      max="20"
+                    <NumericDraftInput
+                      min={1}
+                      max={20}
+                      ariaLabel="Selected slot sheet"
                       className="input input-compact"
                       value={(selectedPlaced.pageIndex ?? 0) + 1}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         updateCopyOverride(selectedPlaced.batchId, selectedPlaced.copyIndex, {
-                          customPage: Math.max(0, (Number(e.target.value) || 1) - 1),
+                          customPage: Math.max(0, val - 1),
                         })
                       }
                     />

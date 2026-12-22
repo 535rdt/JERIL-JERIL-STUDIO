@@ -1330,11 +1330,22 @@ textarea {
 }
 
 .copies-step-input {
-  width: 38px;
+  width: 48px;
 }
 
 .copies-step-input:focus {
   background: var(--primary-soft);
+}
+
+.inline-add .step-btn {
+  width: 30px;
+  height: 34px;
+}
+
+.inline-add .copies-step-input {
+  width: 54px;
+  height: 34px;
+  font-size: 13px;
 }
 
 .toast {
@@ -1525,6 +1536,7 @@ textarea {
   .sheet-item-row {
     gap: 6px;
     padding: 8px;
+    flex-wrap: wrap;
   }
 
   .sheet-item-thumb {
@@ -1533,15 +1545,52 @@ textarea {
   }
 
   .sheet-item-row .step-btn {
-    width: 28px;
-    height: 28px;
-    font-size: 15px;
+    width: 34px;
+    height: 34px;
+    font-size: 16px;
   }
 
   .sheet-item-row .copies-step-input {
+    width: 50px;
+    height: 34px;
+    font-size: 14px;
+  }
+
+  .inline-add .step-btn {
+    width: 38px;
+    height: 40px;
+    font-size: 17px;
+  }
+
+  .inline-add .copies-step-input {
+    width: 58px;
+    height: 40px;
+    font-size: 15px;
+  }
+
+  .catalog-modal-card-copies {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: 8px;
+  }
+
+  .catalog-modal-card-copies .text-size-stepper {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .catalog-modal-card-copies .copies-step-input {
+    flex: 1;
+    width: auto;
+    min-width: 44px;
+    height: 34px;
+    font-size: 14px;
+  }
+
+  .catalog-modal-card-copies .step-btn {
     width: 34px;
-    height: 28px;
-    font-size: 12px;
+    height: 34px;
   }
 
   .input,
