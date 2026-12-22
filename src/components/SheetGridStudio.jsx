@@ -11,6 +11,7 @@ import {
   PenLine,
   Plus,
   Printer,
+  RefreshCw,
   RotateCw,
   Scissors,
   Trash2,
@@ -194,11 +195,7 @@ export default function SheetGridStudio({
     return list;
   }, [savedDesigns, currentDesign]);
 
-  const [selectedDesignId, setSelectedDesignId] = useState(() =>
-    activeSavedDesignId && (savedDesigns || []).some((sd) => sd.id === activeSavedDesignId)
-      ? activeSavedDesignId
-      : '__current__'
-  );
+  const [selectedDesignId, setSelectedDesignId] = useState('__current__');
 
   // Keep selectedDesignId valid if savedDesigns changes
   useEffect(() => {
@@ -211,6 +208,37 @@ export default function SheetGridStudio({
     designChoices.find((d) => d.id === selectedDesignId) || designChoices[0];
   const candidateDesign = activeDesignChoice?.design || DEFAULT_DESIGN;
   const candidateInches = getDesignSizeInches(candidateDesign);
+
+  const candidateCompareKey = useMemo(
+    () => JSON.stringify({ ...DEFAULT_DESIGN, ...candidateDesign, presetId: '__cmp__' }),
+    [candidateDesign]
+  );
+
+  const hasOutdatedBatchLayouts = useMemo(
+    () =>
+      batches.some(
+        (b) =>
+          JSON.stringify({
+            ...DEFAULT_DESIGN,
+            ...(b.designSnapshot || {}),
+            presetId: '__cmp__',
+          }) !== candidateCompareKey
+      ),
+    [batches, candidateCompareKey]
+  );
+
+  const handleApplyDesignToAllBatches = () => {
+    const snap = JSON.parse(JSON.stringify(candidateDesign));
+    const nextName = activeDesignChoice?.name || 'Current Studio Design';
+    setBatches((prev) =>
+      prev.map((b) => ({
+        ...b,
+        designName: nextName,
+        designSnapshot: JSON.parse(JSON.stringify(snap)),
+      }))
+    );
+    showToast(`Updated all sheet labels to "${nextName}"`);
+  };
 
   const [draft, setDraft] = useState(() => ({
     photo: currentProduct?.photo || '',
@@ -940,7 +968,20 @@ export default function SheetGridStudio({
                 <strong>Add to Sheet</strong>.
               </div>
             ) : (
-              <div className="sheet-items-list">
+              <>
+                {hasOutdatedBatchLayouts && (
+                  <div className="sheet-sync-banner">
+                    <span>Sheet items use an earlier design layout.</span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={handleApplyDesignToAllBatches}
+                    >
+                      <RefreshCw size={12} /> Update All Labels
+                    </button>
+                  </div>
+                )}
+                <div className="sheet-items-list">
                 {batches.map((b) => {
                   const isExpanded = expandedBatchId === b.id;
                   const batchOvCount = Object.keys(b.copyOverrides || {}).length;
@@ -1237,7 +1278,8 @@ export default function SheetGridStudio({
                     </div>
                   );
                 })}
-              </div>
+                </div>
+              </>
             )}
           </div>
 
@@ -1591,6 +1633,16 @@ export default function SheetGridStudio({
               </div>
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {hasOutdatedBatchLayouts && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    onClick={handleApplyDesignToAllBatches}
+                    title="Apply the currently selected Studio design to all labels on the sheet"
+                  >
+                    <RefreshCw size={13} /> Sync Studio Layout
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-sm"

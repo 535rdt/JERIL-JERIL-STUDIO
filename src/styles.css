@@ -2546,3 +2546,19 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+.sheet-sync-banner {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1e40af;
+}
