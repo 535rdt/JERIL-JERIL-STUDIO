@@ -60,6 +60,7 @@ export default function CatalogPickerModal({
   if (!isOpen) return null;
 
   const canFitOnSheet = (singleSheetMax ?? maxRemainingCopies) > 0;
+  const anyCatalogHasSavedSize = catalog.some((c) => Boolean(c.designSnapshot));
   const effectiveSheetCap = Math.max(1, singleSheetMax || maxRemainingCopies || 1);
 
   const toggleItem = (item) => {
@@ -67,8 +68,8 @@ export default function CatalogPickerModal({
       setSelections((prev) => prev.filter((s) => s.id !== item.id));
       return;
     }
-    if (!canFitOnSheet) {
-      showToast('Selected design is larger than the 11.5 × 17.5 in sheet');
+    if (!item.designSnapshot && !canFitOnSheet) {
+      showToast('Selected design is larger than the selected sheet');
       return;
     }
     setSelections((prev) => [...prev, { id: item.id, copies: 1 }]);
@@ -84,14 +85,14 @@ export default function CatalogPickerModal({
   };
 
   const handleSelectAllFiltered = () => {
-    if (!canFitOnSheet) {
-      showToast('Selected design is larger than the 11.5 × 17.5 in sheet');
+    if (!canFitOnSheet && !anyCatalogHasSavedSize) {
+      showToast('Selected design is larger than the selected sheet');
       return;
     }
     const existingIds = new Set(selections.map((s) => s.id));
     const additions = [];
     for (const item of filteredCatalog) {
-      if (!existingIds.has(item.id)) {
+      if (!existingIds.has(item.id) && (item.designSnapshot || canFitOnSheet)) {
         additions.push({ id: item.id, copies: 1 });
       }
     }
@@ -113,8 +114,10 @@ export default function CatalogPickerModal({
   const extraSheetsNeeded =
     overflowAfterActive > 0 ? Math.ceil(overflowAfterActive / effectiveSheetCap) : 0;
 
+  const hasSelectableItems = canFitOnSheet || selections.some((s) => catalog.find((c) => c.id === s.id)?.designSnapshot);
+
   const handleConfirmAdd = () => {
-    if (selectedEntriesWithItems.length === 0 || !canFitOnSheet) return;
+    if (selectedEntriesWithItems.length === 0 || !hasSelectableItems) return;
     onAddMultiple(selectedEntriesWithItems);
     onClose();
   };
@@ -203,7 +206,7 @@ export default function CatalogPickerModal({
             <button
               type="button"
               className="btn btn-sm"
-              disabled={filteredCatalog.length === 0 || !canFitOnSheet}
+              disabled={filteredCatalog.length === 0 || (!canFitOnSheet && !anyCatalogHasSavedSize)}
               onClick={handleSelectAllFiltered}
             >
               Select All
@@ -283,7 +286,14 @@ export default function CatalogPickerModal({
                       </div>
                       <div className="catalog-sub" style={{ marginTop: 2 }}>
                         <span>{item.brandTitle || 'Brand'}</span>
-                        <span>Sizes: {(item.sizes || []).slice(0, 4).join(', ')}</span>
+                        {item.designSnapshot ? (
+                          <span style={{ fontWeight: 700, color: '#1D4ED8' }}>
+                            {item.designSnapshot.width}×{item.designSnapshot.height}{' '}
+                            {item.designSnapshot.unit}
+                          </span>
+                        ) : (
+                          <span>Sizes: {(item.sizes || []).slice(0, 4).join(', ')}</span>
+                        )}
                       </div>
                     </div>
 
@@ -348,7 +358,7 @@ export default function CatalogPickerModal({
               type="button"
               id="catalog-modal-confirm-btn"
               className="btn btn-primary"
-              disabled={selectedEntriesWithItems.length === 0 || !canFitOnSheet}
+              disabled={selectedEntriesWithItems.length === 0 || !hasSelectableItems}
               onClick={handleConfirmAdd}
             >
               <Plus size={14} /> Add to Sheet (

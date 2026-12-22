@@ -47,28 +47,34 @@ export async function exportCatalogAllPdf(catalogItems, design) {
     throw new Error('Catalog is empty');
   }
 
-  const wIn = Math.max(0.5, toInches(design.width, design.unit));
-  const hIn = Math.max(0.5, toInches(design.height, design.unit));
-  const orientation = wIn > hIn ? 'landscape' : 'portrait';
+  const firstDesign = catalogItems[0].designSnapshot || design;
+  const firstWIn = Math.max(0.2, toInches(firstDesign.width, firstDesign.unit));
+  const firstHIn = Math.max(0.2, toInches(firstDesign.height, firstDesign.unit));
+  const firstOrientation = firstWIn > firstHIn ? 'landscape' : 'portrait';
 
   const pdf = new jsPDF({
-    orientation,
+    orientation: firstOrientation,
     unit: 'in',
-    format: [wIn, hIn],
+    format: [firstWIn, firstHIn],
     compress: true,
   });
 
   for (let i = 0; i < catalogItems.length; i++) {
+    const item = catalogItems[i];
+    const itemDesign = item.designSnapshot || design;
+    const wIn = Math.max(0.2, toInches(itemDesign.width, itemDesign.unit));
+    const hIn = Math.max(0.2, toInches(itemDesign.height, itemDesign.unit));
+    const orientation = wIn > hIn ? 'landscape' : 'portrait';
     if (i > 0) {
       pdf.addPage([wIn, hIn], orientation);
     }
-    const { blob } = await exportProductCardPng(catalogItems[i], design);
+    const { blob } = await exportProductCardPng(item, itemDesign);
     if (!blob) continue;
     const dataUrl = await blobToDataUrl(blob);
     pdf.addImage(dataUrl, 'PNG', 0, 0, wIn, hIn, undefined, 'FAST');
   }
 
-  const fileName = `catalog-labels-${design.width}x${design.height}${design.unit}.pdf`;
+  const fileName = `catalog-labels-${firstDesign.width}x${firstDesign.height}${firstDesign.unit}.pdf`;
   const pdfBlob = pdf.output('blob');
   await saveBlobFile(pdfBlob, fileName, 'application/pdf');
   return fileName;

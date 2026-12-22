@@ -173,8 +173,20 @@ export default function SheetGridStudio({
   onPageMetricsResolved,
   showToast,
 }) {
+  const [catalogDesignEntry, setCatalogDesignEntry] = useState(null);
+
   const designChoices = useMemo(() => {
     const list = [
+      ...(catalogDesignEntry
+        ? [
+            {
+              id: `__cat_${catalogDesignEntry.id}`,
+              name: catalogDesignEntry.name,
+              isSaved: true,
+              design: { ...DEFAULT_DESIGN, ...catalogDesignEntry.design },
+            },
+          ]
+        : []),
       {
         id: '__current__',
         name: 'Current Studio Design',
@@ -189,7 +201,7 @@ export default function SheetGridStudio({
       })),
     ];
     return list;
-  }, [savedDesigns, currentDesign]);
+  }, [savedDesigns, currentDesign, catalogDesignEntry]);
 
   const [selectedDesignId, setSelectedDesignId] = useState('__current__');
 
@@ -278,10 +290,22 @@ export default function SheetGridStudio({
   const handleSelectCatalogItem = (item) => {
     if (!item) {
       setSelectedCatalogId('');
+      setCatalogDesignEntry(null);
       return;
     }
     setSelectedCatalogId(item.id);
     setDraft((d) => mapCatalogItemToProductData(item, d));
+    if (item.designSnapshot) {
+      const snap = JSON.parse(JSON.stringify({ ...DEFAULT_DESIGN, ...item.designSnapshot }));
+      setCatalogDesignEntry({
+        id: item.id,
+        name: `Saved for ${item.article || 'Label'}`,
+        design: snap,
+      });
+      setSelectedDesignId(`__cat_${item.id}`);
+    } else {
+      setCatalogDesignEntry(null);
+    }
     showToast(`Filled from catalog: ${item.article}`);
   };
 
@@ -292,19 +316,32 @@ export default function SheetGridStudio({
 
   const handleAddMultipleFromCatalog = (entries) => {
     if (!entries || entries.length === 0) return;
-    if (fitInfo.singleSheetMax <= 0) {
-      showToast(`Selected design is larger than the ${paperInfo.name} sheet`);
-      return;
-    }
-    const newBatches = entries.map(({ item, copies }, i) => {
+    const newBatches = [];
+    let skippedCount = 0;
+
+    entries.forEach(({ item, copies }, i) => {
+      const itemDesign = item.designSnapshot
+        ? JSON.parse(JSON.stringify({ ...DEFAULT_DESIGN, ...item.designSnapshot }))
+        : JSON.parse(JSON.stringify(candidateDesign));
+      const itemFit = computeMaxRemainingCopies([], itemDesign, settings, savedPaperSizes);
+      if (itemFit.singleSheetMax <= 0) {
+        skippedCount += 1;
+        return;
+      }
       const count = Math.max(1, Number(copies) || 1);
       const mapped = mapCatalogItemToProductData(item, draft);
-      return {
+      const dName = item.designSnapshot
+        ? item.designName ||
+          `${item.article || 'Label'} (${itemDesign.width}×${itemDesign.height} ${itemDesign.unit})`
+        : activeDesignChoice?.name || 'Saved Design';
+      newBatches.push({
         id: `batch-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
         catalogId: item.id,
-        designSourceId: activeDesignChoice?.id || '__current__',
-        designName: activeDesignChoice?.name || 'Saved Design',
-        designSnapshot: JSON.parse(JSON.stringify(candidateDesign)),
+        designSourceId: item.designSnapshot
+          ? `catalog-${item.id}`
+          : activeDesignChoice?.id || '__current__',
+        designName: dName,
+        designSnapshot: itemDesign,
         copies: count,
         productData: {
           ...mapped,
@@ -312,15 +349,23 @@ export default function SheetGridStudio({
           colourName: mapped.colourName.trim(),
           mrp: mapped.mrp.trim(),
         },
-      };
+      });
     });
+
+    if (newBatches.length === 0) {
+      showToast(`Selected label size exceeds the ${paperInfo.name} sheet`);
+      return;
+    }
+
     const totalAddedCopies = newBatches.reduce((sum, b) => sum + b.copies, 0);
     setBatches((prev) => [...prev, ...newBatches]);
     if (viewportW <= 768) {
       setMobileSheetTab('sheets');
     }
     showToast(
-      `Added ${newBatches.length} catalog ${newBatches.length === 1 ? 'item' : 'items'} (${totalAddedCopies} ${totalAddedCopies === 1 ? 'copy' : 'copies'}) to sheets`
+      skippedCount > 0
+        ? `Added ${newBatches.length} items (${totalAddedCopies} copies); skipped ${skippedCount} larger than sheet`
+        : `Added ${newBatches.length} catalog ${newBatches.length === 1 ? 'item' : 'items'} (${totalAddedCopies} ${totalAddedCopies === 1 ? 'copy' : 'copies'}) to sheets`
     );
   };
 
@@ -435,8 +480,15 @@ export default function SheetGridStudio({
       prev.map((b) => {
         if (b.id !== batchId) return b;
         const nextSnap = { ...(b.designSnapshot || DEFAULT_DESIGN) };
-        if (axis === 'width') nextSnap.width = Math.max(0.5, Number(val) || 1);
-        if (axis === 'height') nextSnap.height = Math.max(0.5, Number(val) || 1);
+        const minDim = nextSnap.unit === 'px' ? 20 : 0.2;
+        if (axis === 'width') {
+          const n = Number(val);
+          nextSnap.width = Number.isFinite(n) && n >= minDim ? n : minDim;
+        }
+        if (axis === 'height') {
+          const n = Number(val);
+          nextSnap.height = Number.isFinite(n) && n >= minDim ? n : minDim;
+        }
         if (unitOverride) nextSnap.unit = unitOverride;
         return { ...b, designSnapshot: nextSnap };
       })
@@ -1146,24 +1198,26 @@ export default function SheetGridStudio({
                             </div>
                             <div>
                               <label className="mini-label">Label W</label>
-                              <input
-                                type="number"
-                                min="0.5"
-                                step="0.1"
+                              <NumericDraftInput
+                                ariaLabel={`Label width for ${b.productData.article || 'batch'}`}
                                 className="input input-compact"
+                                allowDecimal
+                                min={b.designSnapshot?.unit === 'px' ? 20 : 0.2}
+                                max={5000}
                                 value={b.designSnapshot?.width ?? 14}
-                                onChange={(e) => updateBatchDesignSize(b.id, 'width', e.target.value)}
+                                onChange={(val) => updateBatchDesignSize(b.id, 'width', val)}
                               />
                             </div>
                             <div>
                               <label className="mini-label">Label H</label>
-                              <input
-                                type="number"
-                                min="0.5"
-                                step="0.1"
+                              <NumericDraftInput
+                                ariaLabel={`Label height for ${b.productData.article || 'batch'}`}
                                 className="input input-compact"
+                                allowDecimal
+                                min={b.designSnapshot?.unit === 'px' ? 20 : 0.2}
+                                max={5000}
                                 value={b.designSnapshot?.height ?? 7}
-                                onChange={(e) => updateBatchDesignSize(b.id, 'height', e.target.value)}
+                                onChange={(val) => updateBatchDesignSize(b.id, 'height', val)}
                               />
                             </div>
                             <div>

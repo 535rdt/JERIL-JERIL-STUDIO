@@ -49,6 +49,7 @@ import SheetGridStudio from './components/SheetGridStudio';
 import MfgDateField from './components/MfgDateField';
 import BatchEditCatalogModal from './components/BatchEditCatalogModal';
 import DesignBuilderModal from './components/DesignBuilderModal';
+import { NumericDraftInput } from './components/CopiesStepper';
 import { exportProductCardPng } from './canvasExport';
 import { exportCatalogAllPdf, exportSingleCardPdf } from './utils/pdfExport';
 import { filterCatalogItems } from './utils/catalogFilter';
@@ -112,9 +113,6 @@ export default function App() {
       const saved = localStorage.getItem(STORAGE_KEY_DESIGN);
       if (!saved) return DEFAULT_DESIGN;
       const parsed = JSON.parse(saved);
-      if (parsed.presetId === 'custom' && parsed.width === 140 && parsed.height === 95 && parsed.unit === 'mm') {
-        return DEFAULT_DESIGN;
-      }
       return { ...DEFAULT_DESIGN, ...parsed };
     } catch {
       return DEFAULT_DESIGN;
@@ -199,9 +197,6 @@ export default function App() {
     try {
       const savedList = JSON.parse(localStorage.getItem(STORAGE_KEY_SAVED_DESIGNS) || '[]');
       const curDesign = JSON.parse(localStorage.getItem(STORAGE_KEY_DESIGN) || '{}');
-      if (curDesign.presetId === 'custom' && curDesign.width === 140 && curDesign.height === 95 && curDesign.unit === 'mm') {
-        return 'Box Label (14×7 cm)';
-      }
       const matched = savedList.find((d) => d.id === curDesign.presetId);
       if (matched) return matched.name;
       const std = CARD_SIZE_PRESETS.find((p) => p.id === curDesign.presetId);
@@ -295,19 +290,6 @@ export default function App() {
       }
       return [entry, ...prev];
     });
-    if (!asNew && activeSavedDesignId) {
-      setSheetBatches((prev) =>
-        prev.map((b) =>
-          b.designSnapshot?.presetId === id || b.designSourceId === id
-            ? {
-                ...b,
-                designName: entry.name,
-                designSnapshot: JSON.parse(JSON.stringify(entry.design)),
-              }
-            : b
-        )
-      );
-    }
     setActiveSavedDesignId(id);
     setDesign((prev) => ({ ...prev, presetId: id }));
     setPresetNameInput(entry.name);
@@ -408,19 +390,6 @@ export default function App() {
       }
       return [entry, ...prev];
     });
-    if (!asNew && id) {
-      setSheetBatches((prev) =>
-        prev.map((b) =>
-          b.designSnapshot?.presetId === targetId || b.designSourceId === targetId
-            ? {
-                ...b,
-                designName: entry.name,
-                designSnapshot: JSON.parse(JSON.stringify(entry.design)),
-              }
-            : b
-        )
-      );
-    }
     setActiveSavedDesignId(targetId);
     setDesign(entry.design);
     setPresetNameInput(name);
@@ -509,30 +478,6 @@ export default function App() {
     if (!ok) {
       showToast('Design saved locally (storage tight — clear old photos if needed)');
     }
-    // Keep Print Sheet batches created from "Current Studio Design" synced cleanly
-    setSheetBatches((prev) => {
-      let changed = false;
-      const next = prev.map((b) => {
-        const isCurrentSource =
-          b.designSourceId === '__current__' ||
-          (!b.designSourceId && b.designName === 'Current Studio Design');
-        if (!isCurrentSource) return b;
-        const snap = b.designSnapshot || {};
-        if (
-          snap.templateId !== design.templateId ||
-          snap.width !== design.width ||
-          snap.height !== design.height ||
-          snap.unit !== design.unit
-        ) {
-          return b;
-        }
-        const nextSnap = JSON.parse(JSON.stringify(design));
-        if (JSON.stringify(snap) === JSON.stringify(nextSnap)) return b;
-        changed = true;
-        return { ...b, designSnapshot: nextSnap };
-      });
-      return changed ? next : prev;
-    });
   }, [design, idbHydrated]);
 
   useEffect(() => {
@@ -717,21 +662,23 @@ export default function App() {
   };
 
   const handleDimensionChange = (axis, rawValue) => {
-    const val = Math.max(1, Number(rawValue) || 1);
     setDesign((prev) => {
+      const minDim = prev.unit === 'px' ? 20 : 0.2;
+      const parsed = Number(rawValue);
+      const val = Number.isFinite(parsed) && parsed >= minDim ? parsed : minDim;
       const ratio = prev.width / (prev.height || 1);
       if (axis === 'width') {
         const nextH = prev.lockAspect
           ? prev.unit === 'px'
-            ? Math.max(1, Math.round(val / ratio))
-            : Number(Math.max(0.5, val / ratio).toFixed(2))
+            ? Math.max(20, Math.round(val / ratio))
+            : Number(Math.max(0.2, val / ratio).toFixed(2))
           : prev.height;
         return { ...prev, presetId: 'custom', width: val, height: nextH };
       } else {
         const nextW = prev.lockAspect
           ? prev.unit === 'px'
-            ? Math.max(1, Math.round(val * ratio))
-            : Number(Math.max(0.5, val * ratio).toFixed(2))
+            ? Math.max(20, Math.round(val * ratio))
+            : Number(Math.max(0.2, val * ratio).toFixed(2))
           : prev.width;
         return { ...prev, presetId: 'custom', width: nextW, height: val };
       }
@@ -760,6 +707,41 @@ export default function App() {
     }));
   };
 
+  const cloneDesignSnapshot = (srcDesign = design) =>
+    JSON.parse(JSON.stringify({ ...DEFAULT_DESIGN, ...(srcDesign || DEFAULT_DESIGN) }));
+
+  const resolveDesignDisplayName = (srcDesign = design) => {
+    const saved = savedDesigns.find((d) => d.id === srcDesign?.presetId);
+    if (saved) return saved.name;
+    const std = CARD_SIZE_PRESETS.find((p) => p.id === srcDesign?.presetId);
+    if (std && std.id !== 'custom') return std.name;
+    if (srcDesign?.width && srcDesign?.height) {
+      return `Custom (${srcDesign.width}×${srcDesign.height} ${srcDesign.unit || 'cm'})`;
+    }
+    return 'Box Label (14×7 cm)';
+  };
+
+  const loadCatalogEntryIntoStudio = (item, targetTab, toastMsg) => {
+    setOriginalPhotoBackup('');
+    setProduct({
+      ...createDefaultProduct(),
+      ...item,
+      sizes: Array.isArray(item.sizes) ? [...item.sizes] : [...DEFAULT_PRODUCT_SIZES],
+      sizeMarks: item.sizeMarks ? { ...item.sizeMarks } : {},
+    });
+    if (item.designSnapshot) {
+      const restored = cloneDesignSnapshot(item.designSnapshot);
+      setDesign(restored);
+      const matchedSaved = savedDesigns.find((d) => d.id === restored.presetId);
+      setActiveSavedDesignId(matchedSaved ? matchedSaved.id : null);
+      setPresetNameInput(item.designName || resolveDesignDisplayName(restored));
+      setSelectedPart(null);
+    }
+    setActiveCatalogId(item.id);
+    if (targetTab) setMobileTab(targetTab);
+    if (toastMsg) showToast(toastMsg);
+  };
+
   const syncProductToSheetBatches = (updatedEntry) => {
     if (!updatedEntry?.id) return;
     setSheetBatches((prev) => {
@@ -770,6 +752,13 @@ export default function App() {
           return {
             ...b,
             catalogId: updatedEntry.id,
+            ...(updatedEntry.designSnapshot
+              ? {
+                  designName:
+                    updatedEntry.designName || resolveDesignDisplayName(updatedEntry.designSnapshot),
+                  designSnapshot: cloneDesignSnapshot(updatedEntry.designSnapshot),
+                }
+              : {}),
             productData: {
               ...b.productData,
               ...updatedEntry,
@@ -797,6 +786,8 @@ export default function App() {
       ...product,
       sizes: Array.isArray(product.sizes) ? [...product.sizes] : [],
       sizeMarks: product.sizeMarks ? { ...product.sizeMarks } : {},
+      designName: resolveDesignDisplayName(design),
+      designSnapshot: cloneDesignSnapshot(design),
       id,
       updatedAt: Date.now(),
     };
@@ -815,7 +806,7 @@ export default function App() {
     }
     setProduct(entry);
     setActiveCatalogId(id);
-    showToast(asNew || !existingMatchedId ? 'Added product to catalog' : 'Updated product in catalog');
+    showToast(asNew || !existingMatchedId ? 'Added label to catalog (size & layout locked)' : 'Updated label in catalog (size & layout saved)');
   };
 
   const openBatchModal = (targetMode = 'edit') => {
@@ -824,8 +815,19 @@ export default function App() {
   };
 
   const handleSaveBatchCatalog = (updatedRows) => {
-    setCatalog(updatedRows);
-    const byId = new Map(updatedRows.map((item) => [item.id, item]));
+    const prevById = new Map(catalog.map((item) => [item.id, item]));
+    const normalizedRows = updatedRows.map((row) => {
+      const prevMatch = prevById.get(row.id);
+      const snap = row.designSnapshot || prevMatch?.designSnapshot || cloneDesignSnapshot(design);
+      const dName = row.designName || prevMatch?.designName || resolveDesignDisplayName(snap);
+      return {
+        ...row,
+        designName: dName,
+        designSnapshot: cloneDesignSnapshot(snap),
+      };
+    });
+    setCatalog(normalizedRows);
+    const byId = new Map(normalizedRows.map((item) => [item.id, item]));
     setSheetBatches((prev) => {
       let changed = false;
       const next = prev.map((b) => {
@@ -859,15 +861,20 @@ export default function App() {
       setActiveCatalogId(null);
     }
     showToast(
-      `Saved ${updatedRows.length} product ${updatedRows.length === 1 ? 'label' : 'labels'} to catalog`
+      `Saved ${normalizedRows.length} product ${normalizedRows.length === 1 ? 'label' : 'labels'} to catalog`
     );
   };
 
   const handleAddNewBatchToCatalog = (newRows) => {
     if (!newRows || newRows.length === 0) return;
-    setCatalog((prev) => [...newRows, ...prev]);
+    const stampedRows = newRows.map((row) => ({
+      ...row,
+      designName: row.designName || resolveDesignDisplayName(design),
+      designSnapshot: cloneDesignSnapshot(row.designSnapshot || design),
+    }));
+    setCatalog((prev) => [...stampedRows, ...prev]);
     showToast(
-      `Added ${newRows.length} new product ${newRows.length === 1 ? 'label' : 'labels'} to catalog`
+      `Added ${stampedRows.length} new product ${stampedRows.length === 1 ? 'label' : 'labels'} to catalog`
     );
   };
 
@@ -884,6 +891,8 @@ export default function App() {
       ...product,
       sizes: Array.isArray(product.sizes) ? [...product.sizes] : [],
       sizeMarks: product.sizeMarks ? { ...product.sizeMarks } : {},
+      designName: resolveDesignDisplayName(design),
+      designSnapshot: cloneDesignSnapshot(design),
       id,
       updatedAt: Date.now(),
     };
@@ -905,7 +914,7 @@ export default function App() {
       ...createDefaultProduct(),
       id: `draft-${Date.now() + 1}`,
     });
-    showToast('Saved! Ready for next new product');
+    showToast('Saved label (with size & layout)! Ready for next new product');
   };
 
   const handleNewProduct = () => {
@@ -918,12 +927,13 @@ export default function App() {
     showToast('Started a fresh product entry');
   };
 
-  const handleDownloadPng = async (targetProduct = product) => {
+  const handleDownloadPng = async (targetProduct = product, targetDesign = design) => {
     setExporting(true);
     try {
-      const { blob } = await exportProductCardPng(targetProduct, design);
+      const d = targetDesign || design;
+      const { blob } = await exportProductCardPng(targetProduct, d);
       if (!blob) throw new Error('Could not generate image');
-      const fileName = `${safeFileName(targetProduct.article)}-${design.width}x${design.height}${design.unit}.png`;
+      const fileName = `${safeFileName(targetProduct.article)}-${d.width}x${d.height}${d.unit}.png`;
       await saveBlobFile(blob, fileName, 'image/png');
       showToast('Downloaded high-res PNG');
     } catch (err) {
@@ -941,10 +951,10 @@ export default function App() {
     }, 80);
   };
 
-  const handleSaveSinglePdf = async (targetProduct = product) => {
+  const handleSaveSinglePdf = async (targetProduct = product, targetDesign = design) => {
     setExportingPdf(true);
     try {
-      await exportSingleCardPdf(targetProduct, design);
+      await exportSingleCardPdf(targetProduct, targetDesign || design);
       showToast('Saved label as PDF');
     } catch (err) {
       console.error(err);
@@ -2026,25 +2036,25 @@ export default function App() {
               </div>
               <div className="grid-3">
                 <div>
-                  <input
-                    type="number"
-                    min="1"
-                    step={design.unit === 'px' ? '10' : '1'}
-                    aria-label="Custom Width"
+                  <NumericDraftInput
+                    ariaLabel="Custom Width"
                     className="input"
+                    allowDecimal
+                    min={design.unit === 'px' ? 20 : 0.2}
+                    max={5000}
                     value={design.width}
-                    onChange={(e) => handleDimensionChange('width', e.target.value)}
+                    onChange={(val) => handleDimensionChange('width', val)}
                   />
                 </div>
                 <div>
-                  <input
-                    type="number"
-                    min="1"
-                    step={design.unit === 'px' ? '10' : '1'}
-                    aria-label="Custom Height"
+                  <NumericDraftInput
+                    ariaLabel="Custom Height"
                     className="input"
+                    allowDecimal
+                    min={design.unit === 'px' ? 20 : 0.2}
+                    max={5000}
                     value={design.height}
-                    onChange={(e) => handleDimensionChange('height', e.target.value)}
+                    onChange={(val) => handleDimensionChange('height', val)}
                   />
                 </div>
                 <div>
@@ -2612,18 +2622,9 @@ export default function App() {
                     <div
                       className="catalog-thumb"
                       style={{ cursor: 'pointer' }}
-                      onClick={() => {
-                        setOriginalPhotoBackup('');
-                        setProduct({
-                          ...createDefaultProduct(),
-                          ...item,
-                          sizes: Array.isArray(item.sizes) ? [...item.sizes] : [...DEFAULT_PRODUCT_SIZES],
-                          sizeMarks: item.sizeMarks ? { ...item.sizeMarks } : {},
-                        });
-                        setActiveCatalogId(item.id);
-                        setMobileTab('preview');
-                        showToast(`Loaded ${item.article}`);
-                      }}
+                      onClick={() =>
+                        loadCatalogEntryIntoStudio(item, 'preview', `Loaded ${item.article}`)
+                      }
                     >
                       {item.photo ? (
                         <img src={item.photo} alt={item.article} />
@@ -2652,6 +2653,12 @@ export default function App() {
                       </div>
                       <div className="catalog-sub" style={{ marginTop: 2 }}>
                         <span>Sizes: {(item.sizes || []).join(', ') || '—'}</span>
+                        {item.designSnapshot && (
+                          <span style={{ fontWeight: 700, color: '#1D4ED8' }}>
+                            {item.designSnapshot.width}×{item.designSnapshot.height}{' '}
+                            {item.designSnapshot.unit}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div className="catalog-actions">
@@ -2659,18 +2666,9 @@ export default function App() {
                         type="button"
                         className="btn btn-sm"
                         style={{ flex: 1 }}
-                        onClick={() => {
-                          setOriginalPhotoBackup('');
-                          setProduct({
-                            ...createDefaultProduct(),
-                            ...item,
-                            sizes: Array.isArray(item.sizes) ? [...item.sizes] : [...DEFAULT_PRODUCT_SIZES],
-                            sizeMarks: item.sizeMarks ? { ...item.sizeMarks } : {},
-                          });
-                          setActiveCatalogId(item.id);
-                          setMobileTab('details');
-                          showToast(`Editing ${item.article}`);
-                        }}
+                        onClick={() =>
+                          loadCatalogEntryIntoStudio(item, 'details', `Editing ${item.article}`)
+                        }
                       >
                         Edit
                       </button>
@@ -2678,7 +2676,7 @@ export default function App() {
                         type="button"
                         className="btn btn-sm btn-soft"
                         title="Download PNG"
-                        onClick={() => handleDownloadPng(item)}
+                        onClick={() => handleDownloadPng(item, item.designSnapshot || design)}
                       >
                         <Download size={13} />
                       </button>
@@ -2745,7 +2743,12 @@ export default function App() {
       <div className="print-only-sheet">
         {printAllMode && catalog.length > 0 ? (
           catalog.map((item) => (
-            <ProductCardPreview key={item.id} product={item} design={design} printMode />
+            <ProductCardPreview
+              key={item.id}
+              product={item}
+              design={item.designSnapshot || design}
+              printMode
+            />
           ))
         ) : (
           <ProductCardPreview product={product} design={design} printMode />

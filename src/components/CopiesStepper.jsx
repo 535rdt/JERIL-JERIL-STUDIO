@@ -1,11 +1,41 @@
 import React, { useEffect, useRef, useState } from 'react';
 
+function parseDraftNumber(raw, allowDecimal) {
+  const s = String(raw ?? '');
+  if (!allowDecimal) {
+    return parseInt(s.replace(/\D+/g, ''), 10);
+  }
+  const num = Number(s);
+  return s.trim() === '' || Number.isNaN(num) ? NaN : num;
+}
+
+function sanitizeDraftInput(raw, allowDecimal) {
+  const s = String(raw ?? '');
+  if (!allowDecimal) {
+    return s.replace(/\D+/g, '');
+  }
+  // Allow digits and at most one decimal dot while typing
+  let seenDot = false;
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch >= '0' && ch <= '9') {
+      out += ch;
+    } else if (ch === '.' && !seenDot) {
+      seenDot = true;
+      out += '.';
+    }
+  }
+  return out;
+}
+
 export function NumericDraftInput({
   id,
   value,
   onChange,
   min = 1,
   max = 500,
+  allowDecimal = false,
   disabled = false,
   ariaLabel,
   className = 'input',
@@ -27,7 +57,7 @@ export function NumericDraftInput({
   }
 
   const commitValue = (raw) => {
-    const parsed = parseInt(String(raw).replace(/\D+/g, ''), 10);
+    const parsed = parseDraftNumber(raw, allowDecimal);
     if (Number.isNaN(parsed) || parsed < min) {
       const safeFallback =
         Number(value) >= min && Number(value) <= max ? Number(value) : min;
@@ -36,9 +66,10 @@ export function NumericDraftInput({
       return;
     }
     const clamped = Math.min(max, Math.max(min, parsed));
-    setDraft(String(clamped));
-    if (clamped !== value) {
-      onChange(clamped);
+    const formatted = allowDecimal ? Number(clamped.toFixed(2)) : clamped;
+    setDraft(String(formatted));
+    if (formatted !== value) {
+      onChange(formatted);
     }
   };
 
@@ -47,8 +78,8 @@ export function NumericDraftInput({
       ref={inputRef}
       id={id}
       type="text"
-      inputMode="numeric"
-      pattern="[0-9]*"
+      inputMode={allowDecimal ? 'decimal' : 'numeric'}
+      pattern={allowDecimal ? '[0-9]*[.]?[0-9]*' : '[0-9]*'}
       enterKeyHint="done"
       autoComplete="off"
       disabled={disabled}
@@ -71,12 +102,13 @@ export function NumericDraftInput({
         }, 0);
       }}
       onChange={(e) => {
-        const digitsOnly = e.target.value.replace(/\D+/g, '');
-        setDraft(digitsOnly);
-        if (digitsOnly !== '') {
-          const parsed = parseInt(digitsOnly, 10);
+        const clean = sanitizeDraftInput(e.target.value, allowDecimal);
+        setDraft(clean);
+        if (clean !== '' && !clean.endsWith('.')) {
+          const parsed = parseDraftNumber(clean, allowDecimal);
           if (!Number.isNaN(parsed) && parsed >= min) {
-            onChange(Math.min(max, parsed));
+            const clamped = Math.min(max, parsed);
+            onChange(allowDecimal ? Number(clamped.toFixed(2)) : clamped);
           }
         }
       }}
