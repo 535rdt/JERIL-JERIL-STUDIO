@@ -1479,64 +1479,60 @@ export default function App() {
               {/* Photo Fit / Zoom / Rotate */}
               {product.photo && (
                 <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div className="grid-2">
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button
-                        type="button"
-                        className={`chip-btn ${product.photoFit === 'contain' ? 'active' : ''}`}
-                        style={{ flex: 1 }}
-                        onClick={() => setProduct((p) => ({ ...p, photoFit: 'contain' }))}
-                      >
-                        Fit Full Photo
-                      </button>
-                      <button
-                        type="button"
-                        className={`chip-btn ${product.photoFit === 'cover' ? 'active' : ''}`}
-                        style={{ flex: 1 }}
-                        onClick={() => setProduct((p) => ({ ...p, photoFit: 'cover' }))}
-                      >
-                        Fill Frame
-                      </button>
-                    </div>
-                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-soft"
-                        title="Remove solid background from current photo"
-                        onClick={handleManualRemoveBg}
-                      >
-                        <Sparkles size={13} /> Remove BG
-                      </button>
-                      {originalPhotoBackup && product.photo !== originalPhotoBackup && (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          title="Restore original photo with background"
-                          onClick={handleRestoreOriginalPhoto}
-                        >
-                          <RotateCcw size={13} /> Original
-                        </button>
-                      )}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`chip-btn ${product.photoFit === 'contain' ? 'active' : ''}`}
+                      onClick={() => setProduct((p) => ({ ...p, photoFit: 'contain' }))}
+                    >
+                      Fit Full Photo
+                    </button>
+                    <button
+                      type="button"
+                      className={`chip-btn ${product.photoFit === 'cover' ? 'active' : ''}`}
+                      onClick={() => setProduct((p) => ({ ...p, photoFit: 'cover' }))}
+                    >
+                      Fill Frame
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-soft"
+                      title="Remove solid background from current photo"
+                      onClick={handleManualRemoveBg}
+                    >
+                      <Sparkles size={13} /> Remove BG
+                    </button>
+                    {originalPhotoBackup && product.photo !== originalPhotoBackup && (
                       <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() =>
-                          setProduct((p) => ({ ...p, photoRotate: ((p.photoRotate || 0) + 90) % 360 }))
-                        }
+                        title="Restore original photo with background"
+                        onClick={handleRestoreOriginalPhoto}
                       >
-                        <RotateCw size={13} /> Rotate
+                        <RotateCcw size={13} /> Original
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger-ghost"
-                        onClick={() => {
-                          setOriginalPhotoBackup('');
-                          setProduct((p) => ({ ...p, photo: '' }));
-                        }}
-                      >
-                        Clear
-                      </button>
-                    </div>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        setProduct((p) => ({ ...p, photoRotate: ((p.photoRotate || 0) + 90) % 360 }))
+                      }
+                    >
+                      <RotateCw size={13} /> Rotate
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger-ghost"
+                      onClick={() => {
+                        setOriginalPhotoBackup('');
+                        setProduct((p) => ({ ...p, photo: '' }));
+                      }}
+                    >
+                      Clear
+                    </button>
                   </div>
 
                   <div className="slider-row">

@@ -230,7 +230,51 @@ export function removeBackgroundOnImageData(imageData, options = {}) {
 }
 
 /**
- * Removes background from an image URL / DataURL and returns a transparent PNG DataURL.
+ * Finds the tight bounding box of non-transparent product pixels (`alpha >= minAlpha`)
+ * so footwear/products with large empty margins scale uniformly inside any photo box.
+ */
+export function computeOpaqueBounds(imageData, minAlpha = 40) {
+  const { width: w, height: h, data } = imageData;
+  let minX = w;
+  let minY = h;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < h; y++) {
+    const rowOffset = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (data[rowOffset + x * 4 + 3] >= minAlpha) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) {
+    return null;
+  }
+
+  const cropW = maxX - minX + 1;
+  const cropH = maxY - minY + 1;
+  const emptyMarginX = (w - cropW) / Math.max(1, w);
+  const emptyMarginY = (h - cropH) / Math.max(1, h);
+
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    cropW,
+    cropH,
+    hasExcessMargin: emptyMarginX > 0.08 || emptyMarginY > 0.08,
+  };
+}
+
+/**
+ * Removes background from an image URL / DataURL, auto-trims excessive empty
+ * transparent margins, and returns a crisp PNG DataURL.
  */
 export async function removeBackgroundFromDataUrl(srcUrl, options = {}) {
   if (!srcUrl || typeof document === 'undefined') return srcUrl;
@@ -254,11 +298,46 @@ export async function removeBackgroundFromDataUrl(srcUrl, options = {}) {
     ctx.drawImage(img, 0, 0, w, h);
     const imgData = ctx.getImageData(0, 0, w, h);
     const res = removeBackgroundOnImageData(imgData, options);
-    if (res.alreadyTransparent || res.skippedSafety || res.removedRatio <= 0.01) {
+    if (res.skippedSafety) {
+      return srcUrl;
+    }
+
+    const removedBg = !res.alreadyTransparent && res.removedRatio > 0.01;
+    const bounds = computeOpaqueBounds(imgData, 40);
+    const shouldTrim = Boolean(bounds && bounds.hasExcessMargin);
+
+    if (!removedBg && !shouldTrim) {
       return srcUrl;
     }
 
     ctx.putImageData(imgData, 0, 0);
+
+    if (bounds && (shouldTrim || removedBg)) {
+      const pad = Math.max(6, Math.round(Math.max(bounds.cropW, bounds.cropH) * 0.035));
+      const outW = bounds.cropW + pad * 2;
+      const outH = bounds.cropH + pad * 2;
+      if (outW < w || outH < h) {
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = outW;
+        outCanvas.height = outH;
+        const outCtx = outCanvas.getContext('2d');
+        if (outCtx) {
+          outCtx.drawImage(
+            canvas,
+            bounds.minX,
+            bounds.minY,
+            bounds.cropW,
+            bounds.cropH,
+            pad,
+            pad,
+            bounds.cropW,
+            bounds.cropH
+          );
+          return outCanvas.toDataURL('image/png');
+        }
+      }
+    }
+
     return canvas.toDataURL('image/png');
   } catch {
     return srcUrl;
