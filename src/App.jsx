@@ -38,6 +38,7 @@ import {
   COLOUR_PRESETS,
   DEFAULT_DESIGN,
   DEFAULT_PRODUCT,
+  DEFAULT_PRODUCT_SIZES,
   createDefaultProduct,
   PRODUCT_SIZE_PRESETS,
   convertUnitValue,
@@ -61,11 +62,14 @@ import {
 import { getAllTemplates, getTemplateById } from './templates/registry';
 import {
   STORAGE_KEYS,
-  idbGet,
-  idbSet,
+  getLsTimestamps,
+  idbGetStamped,
+  idbSetStamped,
   optimizeImageFileToDataUrl,
+  setLsTimestamp,
   writeLocalStorageSafe,
 } from './utils/appStorage';
+import { removeBackgroundFromDataUrl } from './utils/bgRemover';
 import {
   BOX_PART_LABELS,
   DEFAULT_BOX_LAYOUT,
@@ -80,6 +84,8 @@ const STORAGE_KEY_SHEET_BATCHES = STORAGE_KEYS.SHEET_BATCHES;
 const STORAGE_KEY_SHEET_SETTINGS = STORAGE_KEYS.SHEET_SETTINGS;
 const STORAGE_KEY_SAVED_PAPER_SIZES = STORAGE_KEYS.SAVED_PAPER_SIZES;
 const STORAGE_KEY_ACTIVE_PRODUCT = STORAGE_KEYS.ACTIVE_PRODUCT;
+const STORAGE_KEY_ACTIVE_CATALOG_ID = STORAGE_KEYS.ACTIVE_CATALOG_ID;
+const STORAGE_KEY_AUTO_REMOVE_BG = 'jeril_auto_remove_bg_v1';
 const HEAVY_STORAGE_KEYS = [STORAGE_KEY_CATALOG, STORAGE_KEY_SHEET_BATCHES];
 
 function safeFileName(str) {
@@ -156,7 +162,20 @@ export default function App() {
     pageHIn: SHEET_HEIGHT_IN,
   });
 
-  const [activeCatalogId, setActiveCatalogId] = useState(null);
+  const [activeCatalogId, setActiveCatalogId] = useState(() => {
+    try {
+      const savedId = localStorage.getItem(STORAGE_KEY_ACTIVE_CATALOG_ID);
+      if (savedId) return savedId;
+      const savedProd = JSON.parse(localStorage.getItem(STORAGE_KEY_ACTIVE_PRODUCT) || 'null');
+      const savedCat = JSON.parse(localStorage.getItem(STORAGE_KEY_CATALOG) || '[]');
+      if (savedProd?.id && Array.isArray(savedCat) && savedCat.some((c) => c.id === savedProd.id)) {
+        return savedProd.id;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
   const [savedDesigns, setSavedDesigns] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_SAVED_DESIGNS);
@@ -210,6 +229,15 @@ export default function App() {
   const [mobileTab, setMobileTab] = useState('preview'); // 'preview' | 'details' | 'design' | 'catalog'
   const [toast, setToast] = useState('');
   const [idbHydrated, setIdbHydrated] = useState(false);
+  const [autoRemoveBg, setAutoRemoveBg] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_AUTO_REMOVE_BG);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [originalPhotoBackup, setOriginalPhotoBackup] = useState('');
   const fileInputRef = useRef(null);
   const secondaryFileRef = useRef(null);
 
@@ -410,33 +438,40 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Recover heavy/evicted data from IndexedDB on mount if missing from localStorage
+  // Recover heavy/evicted or newer IndexedDB data on mount using timestamps
   useEffect(() => {
     let active = true;
+    const lsTs = getLsTimestamps();
     (async () => {
       const [idbCatalog, idbBatches, idbProduct, idbDesign, idbSavedDesigns] = await Promise.all([
-        idbGet(STORAGE_KEY_CATALOG),
-        idbGet(STORAGE_KEY_SHEET_BATCHES),
-        idbGet(STORAGE_KEY_ACTIVE_PRODUCT),
-        idbGet(STORAGE_KEY_DESIGN),
-        idbGet(STORAGE_KEY_SAVED_DESIGNS),
+        idbGetStamped(STORAGE_KEY_CATALOG),
+        idbGetStamped(STORAGE_KEY_SHEET_BATCHES),
+        idbGetStamped(STORAGE_KEY_ACTIVE_PRODUCT),
+        idbGetStamped(STORAGE_KEY_DESIGN),
+        idbGetStamped(STORAGE_KEY_SAVED_DESIGNS),
       ]);
       if (!active) return;
 
-      if (localStorage.getItem(STORAGE_KEY_CATALOG) === null && Array.isArray(idbCatalog)) {
-        setCatalog(idbCatalog);
+      const shouldUseIdb = (lsKey, idbEntry) => {
+        if (!idbEntry) return false;
+        if (localStorage.getItem(lsKey) === null) return true;
+        return (idbEntry.ts || 0) > (lsTs[lsKey] || 0);
+      };
+
+      if (shouldUseIdb(STORAGE_KEY_CATALOG, idbCatalog) && Array.isArray(idbCatalog.value)) {
+        setCatalog(idbCatalog.value);
       }
-      if (localStorage.getItem(STORAGE_KEY_SHEET_BATCHES) === null && Array.isArray(idbBatches)) {
-        setSheetBatches(idbBatches);
+      if (shouldUseIdb(STORAGE_KEY_SHEET_BATCHES, idbBatches) && Array.isArray(idbBatches.value)) {
+        setSheetBatches(idbBatches.value);
       }
-      if (localStorage.getItem(STORAGE_KEY_ACTIVE_PRODUCT) === null && idbProduct) {
-        setProduct((prev) => ({ ...createDefaultProduct(), ...prev, ...idbProduct }));
+      if (shouldUseIdb(STORAGE_KEY_ACTIVE_PRODUCT, idbProduct) && idbProduct.value) {
+        setProduct((prev) => ({ ...createDefaultProduct(), ...prev, ...idbProduct.value }));
       }
-      if (localStorage.getItem(STORAGE_KEY_DESIGN) === null && idbDesign) {
-        setDesign({ ...DEFAULT_DESIGN, ...idbDesign });
+      if (shouldUseIdb(STORAGE_KEY_DESIGN, idbDesign) && idbDesign.value) {
+        setDesign({ ...DEFAULT_DESIGN, ...idbDesign.value });
       }
-      if (localStorage.getItem(STORAGE_KEY_SAVED_DESIGNS) === null && Array.isArray(idbSavedDesigns)) {
-        setSavedDesigns(idbSavedDesigns);
+      if (shouldUseIdb(STORAGE_KEY_SAVED_DESIGNS, idbSavedDesigns) && Array.isArray(idbSavedDesigns.value)) {
+        setSavedDesigns(idbSavedDesigns.value);
       }
       setIdbHydrated(true);
     })();
@@ -446,15 +481,31 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    try {
+      if (activeCatalogId) {
+        localStorage.setItem(STORAGE_KEY_ACTIVE_CATALOG_ID, activeCatalogId);
+      } else {
+        localStorage.removeItem(STORAGE_KEY_ACTIVE_CATALOG_ID);
+      }
+    } catch {
+      // ignore
+    }
+  }, [activeCatalogId]);
+
+  useEffect(() => {
     if (!idbHydrated) return;
+    const ts = Date.now();
     writeLocalStorageSafe(STORAGE_KEY_ACTIVE_PRODUCT, product, HEAVY_STORAGE_KEYS);
-    idbSet(STORAGE_KEY_ACTIVE_PRODUCT, product);
+    setLsTimestamp(STORAGE_KEY_ACTIVE_PRODUCT, ts);
+    idbSetStamped(STORAGE_KEY_ACTIVE_PRODUCT, product, ts);
   }, [product, idbHydrated]);
 
   useEffect(() => {
     if (!idbHydrated) return;
+    const ts = Date.now();
     const ok = writeLocalStorageSafe(STORAGE_KEY_DESIGN, design, HEAVY_STORAGE_KEYS);
-    idbSet(STORAGE_KEY_DESIGN, design);
+    if (ok) setLsTimestamp(STORAGE_KEY_DESIGN, ts);
+    idbSetStamped(STORAGE_KEY_DESIGN, design, ts);
     if (!ok) {
       showToast('Design saved locally (storage tight — clear old photos if needed)');
     }
@@ -486,8 +537,10 @@ export default function App() {
 
   useEffect(() => {
     if (!idbHydrated) return;
+    const ts = Date.now();
     const ok = writeLocalStorageSafe(STORAGE_KEY_SAVED_DESIGNS, savedDesigns, HEAVY_STORAGE_KEYS);
-    idbSet(STORAGE_KEY_SAVED_DESIGNS, savedDesigns);
+    if (ok) setLsTimestamp(STORAGE_KEY_SAVED_DESIGNS, ts);
+    idbSetStamped(STORAGE_KEY_SAVED_DESIGNS, savedDesigns, ts);
     if (!ok) {
       showToast('Saved designs tight on storage — clear old photos if needed');
     }
@@ -495,9 +548,11 @@ export default function App() {
 
   useEffect(() => {
     if (!idbHydrated) return;
-    idbSet(STORAGE_KEY_CATALOG, catalog);
+    const ts = Date.now();
+    idbSetStamped(STORAGE_KEY_CATALOG, catalog, ts);
     try {
       localStorage.setItem(STORAGE_KEY_CATALOG, JSON.stringify(catalog));
+      setLsTimestamp(STORAGE_KEY_CATALOG, ts);
     } catch {
       try {
         localStorage.removeItem(STORAGE_KEY_CATALOG);
@@ -509,9 +564,11 @@ export default function App() {
 
   useEffect(() => {
     if (!idbHydrated) return;
-    idbSet(STORAGE_KEY_SHEET_BATCHES, sheetBatches);
+    const ts = Date.now();
+    idbSetStamped(STORAGE_KEY_SHEET_BATCHES, sheetBatches, ts);
     try {
       localStorage.setItem(STORAGE_KEY_SHEET_BATCHES, JSON.stringify(sheetBatches));
+      setLsTimestamp(STORAGE_KEY_SHEET_BATCHES, ts);
     } catch {
       try {
         localStorage.removeItem(STORAGE_KEY_SHEET_BATCHES);
@@ -525,6 +582,14 @@ export default function App() {
     writeLocalStorageSafe(STORAGE_KEY_SHEET_SETTINGS, sheetSettings, HEAVY_STORAGE_KEYS);
   }, [sheetSettings]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_AUTO_REMOVE_BG, String(autoRemoveBg));
+    } catch {
+      // ignore
+    }
+  }, [autoRemoveBg]);
+
   // Clipboard image paste support
   useEffect(() => {
     const onPaste = async (e) => {
@@ -534,9 +599,17 @@ export default function App() {
         if (item.type.startsWith('image/')) {
           const file = item.getAsFile();
           if (file) {
-            const url = await optimizeImageFileToDataUrl(file);
-            setProduct((prev) => ({ ...prev, photo: url }));
-            showToast('Pasted product photo from clipboard');
+            const origUrl = await optimizeImageFileToDataUrl(file);
+            setOriginalPhotoBackup(origUrl);
+            const finalUrl = autoRemoveBg
+              ? await removeBackgroundFromDataUrl(origUrl)
+              : origUrl;
+            setProduct((prev) => ({ ...prev, photo: finalUrl }));
+            showToast(
+              autoRemoveBg && finalUrl !== origUrl
+                ? 'Pasted photo (background removed)'
+                : 'Pasted product photo from clipboard'
+            );
             break;
           }
         }
@@ -544,7 +617,7 @@ export default function App() {
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, []);
+  }, [autoRemoveBg]);
 
   const handlePhotoFile = async (file) => {
     if (!file || !file.type.startsWith('image/')) {
@@ -552,12 +625,37 @@ export default function App() {
       return;
     }
     try {
-      const dataUrl = await optimizeImageFileToDataUrl(file);
-      setProduct((prev) => ({ ...prev, photo: dataUrl, photoZoom: 1, photoRotate: 0 }));
-      showToast('Product photo uploaded');
+      const origUrl = await optimizeImageFileToDataUrl(file);
+      setOriginalPhotoBackup(origUrl);
+      const finalUrl = autoRemoveBg
+        ? await removeBackgroundFromDataUrl(origUrl)
+        : origUrl;
+      setProduct((prev) => ({ ...prev, photo: finalUrl, photoZoom: 1, photoRotate: 0 }));
+      showToast(
+        autoRemoveBg && finalUrl !== origUrl
+          ? 'Photo uploaded (background removed automatically)'
+          : 'Product photo uploaded'
+      );
     } catch {
       showToast('Failed to read image file');
     }
+  };
+
+  const handleManualRemoveBg = async () => {
+    const sourceUrl = originalPhotoBackup || product.photo;
+    if (!sourceUrl) return;
+    if (!originalPhotoBackup) {
+      setOriginalPhotoBackup(product.photo);
+    }
+    const cleaned = await removeBackgroundFromDataUrl(sourceUrl);
+    setProduct((prev) => ({ ...prev, photo: cleaned }));
+    showToast(cleaned !== sourceUrl ? 'Background removed' : 'Background already clean');
+  };
+
+  const handleRestoreOriginalPhoto = () => {
+    if (!originalPhotoBackup) return;
+    setProduct((prev) => ({ ...prev, photo: originalPhotoBackup }));
+    showToast('Restored original photo background');
   };
 
   const handleAddCustomSizes = () => {
@@ -662,14 +760,43 @@ export default function App() {
     }));
   };
 
+  const syncProductToSheetBatches = (updatedEntry) => {
+    if (!updatedEntry?.id) return;
+    setSheetBatches((prev) => {
+      let changed = false;
+      const next = prev.map((b) => {
+        if (b.catalogId === updatedEntry.id || b.productData?.id === updatedEntry.id) {
+          changed = true;
+          return {
+            ...b,
+            catalogId: updatedEntry.id,
+            productData: {
+              ...b.productData,
+              ...updatedEntry,
+              sizes: Array.isArray(updatedEntry.sizes) ? [...updatedEntry.sizes] : b.productData?.sizes,
+              sizeMarks: updatedEntry.sizeMarks ? { ...updatedEntry.sizeMarks } : b.productData?.sizeMarks,
+            },
+          };
+        }
+        return b;
+      });
+      return changed ? next : prev;
+    });
+  };
+
   const handleSaveToCatalog = (asNew = false) => {
     if (!product.article.trim()) {
       showToast('Enter an Article name or code first');
       return;
     }
-    const id = !asNew && activeCatalogId ? activeCatalogId : `prod-${Date.now()}`;
+    const existingMatchedId =
+      activeCatalogId ||
+      (product.id && catalog.some((c) => c.id === product.id) ? product.id : null);
+    const id = !asNew && existingMatchedId ? existingMatchedId : `prod-${Date.now()}`;
     const entry = {
       ...product,
+      sizes: Array.isArray(product.sizes) ? [...product.sizes] : [],
+      sizeMarks: product.sizeMarks ? { ...product.sizeMarks } : {},
       id,
       updatedAt: Date.now(),
     };
@@ -683,8 +810,12 @@ export default function App() {
       }
       return [entry, ...prev];
     });
+    if (!asNew && existingMatchedId) {
+      syncProductToSheetBatches(entry);
+    }
+    setProduct(entry);
     setActiveCatalogId(id);
-    showToast(asNew || !activeCatalogId ? 'Added product to catalog' : 'Updated product in catalog');
+    showToast(asNew || !existingMatchedId ? 'Added product to catalog' : 'Updated product in catalog');
   };
 
   const openBatchModal = (targetMode = 'edit') => {
@@ -694,13 +825,38 @@ export default function App() {
 
   const handleSaveBatchCatalog = (updatedRows) => {
     setCatalog(updatedRows);
-    if (activeCatalogId) {
-      const match = updatedRows.find((item) => item.id === activeCatalogId);
-      if (match) {
-        setProduct(match);
-      } else {
-        setActiveCatalogId(null);
-      }
+    const byId = new Map(updatedRows.map((item) => [item.id, item]));
+    setSheetBatches((prev) => {
+      let changed = false;
+      const next = prev.map((b) => {
+        const match = byId.get(b.catalogId || b.productData?.id);
+        if (!match) return b;
+        changed = true;
+        return {
+          ...b,
+          catalogId: match.id,
+          productData: {
+            ...b.productData,
+            ...match,
+            sizes: Array.isArray(match.sizes) ? [...match.sizes] : b.productData?.sizes,
+            sizeMarks: match.sizeMarks ? { ...match.sizeMarks } : b.productData?.sizeMarks,
+          },
+        };
+      });
+      return changed ? next : prev;
+    });
+    const currentId = activeCatalogId || product.id;
+    if (currentId && byId.has(currentId)) {
+      const match = byId.get(currentId);
+      setProduct({
+        ...createDefaultProduct(),
+        ...match,
+        sizes: Array.isArray(match.sizes) ? [...match.sizes] : [],
+        sizeMarks: match.sizeMarks ? { ...match.sizeMarks } : {},
+      });
+      setActiveCatalogId(match.id);
+    } else if (activeCatalogId) {
+      setActiveCatalogId(null);
     }
     showToast(
       `Saved ${updatedRows.length} product ${updatedRows.length === 1 ? 'label' : 'labels'} to catalog`
@@ -720,9 +876,14 @@ export default function App() {
       showToast('Enter an Article name or code before saving');
       return;
     }
-    const id = activeCatalogId || `prod-${Date.now()}`;
+    const matchedId =
+      activeCatalogId ||
+      (product.id && catalog.some((c) => c.id === product.id) ? product.id : null);
+    const id = matchedId || `prod-${Date.now()}`;
     const entry = {
       ...product,
+      sizes: Array.isArray(product.sizes) ? [...product.sizes] : [],
+      sizeMarks: product.sizeMarks ? { ...product.sizeMarks } : {},
       id,
       updatedAt: Date.now(),
     };
@@ -735,7 +896,11 @@ export default function App() {
       }
       return [entry, ...prev];
     });
+    if (matchedId) {
+      syncProductToSheetBatches(entry);
+    }
     setActiveCatalogId(null);
+    setOriginalPhotoBackup('');
     setProduct({
       ...createDefaultProduct(),
       id: `draft-${Date.now() + 1}`,
@@ -745,6 +910,7 @@ export default function App() {
 
   const handleNewProduct = () => {
     setActiveCatalogId(null);
+    setOriginalPhotoBackup('');
     setProduct({
       ...createDefaultProduct(),
       id: `draft-${Date.now()}`,
@@ -937,6 +1103,8 @@ export default function App() {
           currentDesign={design}
           currentProduct={product}
           catalog={catalog}
+          autoRemoveBg={autoRemoveBg}
+          setAutoRemoveBg={setAutoRemoveBg}
           onPrintSheet={() => triggerPrint()}
           onPageMetricsResolved={setResolvedSheetMetrics}
           showToast={showToast}
@@ -1235,7 +1403,25 @@ export default function App() {
             <div className="field">
               <div className="field-label">
                 <span>Product Photo</span>
-                <span className="field-hint">Click, drop, or Ctrl+V paste</span>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    color: '#1E40AF',
+                    cursor: 'pointer',
+                  }}
+                  title="Automatically remove solid studio background when uploading product photos"
+                >
+                  <input
+                    type="checkbox"
+                    checked={autoRemoveBg}
+                    onChange={(e) => setAutoRemoveBg(e.target.checked)}
+                  />
+                  Auto Remove BG
+                </label>
               </div>
               <div
                 className={`dropzone ${dragging ? 'dragging' : ''}`}
@@ -1315,6 +1501,24 @@ export default function App() {
                     <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                       <button
                         type="button"
+                        className="btn btn-sm btn-soft"
+                        title="Remove solid background from current photo"
+                        onClick={handleManualRemoveBg}
+                      >
+                        <Sparkles size={13} /> Remove BG
+                      </button>
+                      {originalPhotoBackup && product.photo !== originalPhotoBackup && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          title="Restore original photo with background"
+                          onClick={handleRestoreOriginalPhoto}
+                        >
+                          <RotateCcw size={13} /> Original
+                        </button>
+                      )}
+                      <button
+                        type="button"
                         className="btn btn-sm"
                         onClick={() =>
                           setProduct((p) => ({ ...p, photoRotate: ((p.photoRotate || 0) + 90) % 360 }))
@@ -1325,7 +1529,10 @@ export default function App() {
                       <button
                         type="button"
                         className="btn btn-sm btn-danger-ghost"
-                        onClick={() => setProduct((p) => ({ ...p, photo: '' }))}
+                        onClick={() => {
+                          setOriginalPhotoBackup('');
+                          setProduct((p) => ({ ...p, photo: '' }));
+                        }}
                       >
                         Clear
                       </button>
@@ -1361,9 +1568,16 @@ export default function App() {
                     onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (file) {
-                        const url = await optimizeImageFileToDataUrl(file);
-                        setProduct((p) => ({ ...p, secondaryPhoto: url }));
-                        showToast('Added side-view inset photo');
+                        const origUrl = await optimizeImageFileToDataUrl(file);
+                        const finalUrl = autoRemoveBg
+                          ? await removeBackgroundFromDataUrl(origUrl)
+                          : origUrl;
+                        setProduct((p) => ({ ...p, secondaryPhoto: finalUrl }));
+                        showToast(
+                          autoRemoveBg && finalUrl !== origUrl
+                            ? 'Added side-view photo (background removed)'
+                            : 'Added side-view inset photo'
+                        );
                       }
                       e.target.value = '';
                     }}
@@ -2403,7 +2617,13 @@ export default function App() {
                       className="catalog-thumb"
                       style={{ cursor: 'pointer' }}
                       onClick={() => {
-                        setProduct(item);
+                        setOriginalPhotoBackup('');
+                        setProduct({
+                          ...createDefaultProduct(),
+                          ...item,
+                          sizes: Array.isArray(item.sizes) ? [...item.sizes] : [...DEFAULT_PRODUCT_SIZES],
+                          sizeMarks: item.sizeMarks ? { ...item.sizeMarks } : {},
+                        });
                         setActiveCatalogId(item.id);
                         setMobileTab('preview');
                         showToast(`Loaded ${item.article}`);
@@ -2444,7 +2664,13 @@ export default function App() {
                         className="btn btn-sm"
                         style={{ flex: 1 }}
                         onClick={() => {
-                          setProduct(item);
+                          setOriginalPhotoBackup('');
+                          setProduct({
+                            ...createDefaultProduct(),
+                            ...item,
+                            sizes: Array.isArray(item.sizes) ? [...item.sizes] : [...DEFAULT_PRODUCT_SIZES],
+                            sizeMarks: item.sizeMarks ? { ...item.sizeMarks } : {},
+                          });
                           setActiveCatalogId(item.id);
                           setMobileTab('details');
                           showToast(`Editing ${item.article}`);
@@ -2537,6 +2763,8 @@ export default function App() {
         onClose={() => setBatchEditOpen(false)}
         catalog={catalog}
         initialMode={batchModalMode}
+        autoRemoveBg={autoRemoveBg}
+        setAutoRemoveBg={setAutoRemoveBg}
         onSaveAll={handleSaveBatchCatalog}
         onAddMultipleNew={handleAddNewBatchToCatalog}
         showToast={showToast}

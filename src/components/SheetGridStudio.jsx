@@ -30,6 +30,7 @@ import {
 } from '../sheetPacker';
 import { exportPrintSheetPdf } from '../utils/pdfExport';
 import { optimizeImageFileToDataUrl } from '../utils/appStorage';
+import { removeBackgroundFromDataUrl } from '../utils/bgRemover';
 import { saveBlobFile } from '../utils/androidBridge';
 import { BoxLabelInner } from './BoxLabelPreview';
 import ProductCardPreview from './ProductCardPreview';
@@ -40,6 +41,7 @@ import CopiesStepper, { NumericDraftInput } from './CopiesStepper';
 function mapCatalogItemToProductData(item, base) {
   return {
     ...base,
+    id: item.id || base.id,
     photo: item.photo || base.photo,
     secondaryPhoto: item.secondaryPhoto || '',
     brandTitle: item.brandTitle || base.brandTitle,
@@ -165,6 +167,8 @@ export default function SheetGridStudio({
   currentDesign,
   currentProduct,
   catalog,
+  autoRemoveBg = true,
+  setAutoRemoveBg,
   onPrintSheet,
   onPageMetricsResolved,
   showToast,
@@ -297,6 +301,7 @@ export default function SheetGridStudio({
       const mapped = mapCatalogItemToProductData(item, draft);
       return {
         id: `batch-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        catalogId: item.id,
         designSourceId: activeDesignChoice?.id || '__current__',
         designName: activeDesignChoice?.name || 'Saved Design',
         designSnapshot: JSON.parse(JSON.stringify(candidateDesign)),
@@ -369,14 +374,19 @@ export default function SheetGridStudio({
       showToast('Please select a valid image file (PNG, JPG, WebP)');
       return;
     }
-    const url = await optimizeImageFileToDataUrl(file);
+    const origUrl = await optimizeImageFileToDataUrl(file);
+    const url = autoRemoveBg ? await removeBackgroundFromDataUrl(origUrl) : origUrl;
     const nameBase = file.name.replace(/\.[^/.]+$/, '').replace(/[_]+/g, ' ').trim().toUpperCase();
     setDraft((prev) => ({
       ...prev,
       photo: url,
       article: prev.article || nameBase,
     }));
-    showToast('Photo loaded for sheet item');
+    showToast(
+      autoRemoveBg && url !== origUrl
+        ? 'Photo loaded (background removed)'
+        : 'Photo loaded for sheet item'
+    );
   };
 
   const handleAddBatch = () => {
@@ -387,6 +397,7 @@ export default function SheetGridStudio({
     const count = Math.min(500, Math.max(1, Number(copiesInput) || 1));
     const newBatch = {
       id: `batch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      catalogId: selectedCatalogId || undefined,
       designSourceId: activeDesignChoice?.id || '__current__',
       designName: activeDesignChoice?.name || 'Saved Design',
       designSnapshot: JSON.parse(JSON.stringify(candidateDesign)),
@@ -716,7 +727,42 @@ export default function SheetGridStudio({
             <div className="field">
               <div className="field-label">
                 <span>Product Photo</span>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {setAutoRemoveBg && (
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: '#1E40AF',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={autoRemoveBg}
+                        onChange={(e) => setAutoRemoveBg(e.target.checked)}
+                      />
+                      Auto BG
+                    </label>
+                  )}
+                  {draft.photo && (
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      onClick={async () => {
+                        const cleaned = await removeBackgroundFromDataUrl(draft.photo);
+                        setDraft((d) => ({ ...d, photo: cleaned }));
+                        showToast(
+                          cleaned !== draft.photo ? 'Background removed' : 'Background already clean'
+                        );
+                      }}
+                    >
+                      Remove BG
+                    </button>
+                  )}
                   {currentProduct?.photo && (
                     <button
                       type="button"

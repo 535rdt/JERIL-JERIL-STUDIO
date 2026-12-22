@@ -3,6 +3,7 @@ import { Check, Copy, ImagePlus, Layers, Plus, Search, Trash2, X } from 'lucide-
 import { createDefaultProduct } from '../constants';
 import { filterCatalogItems } from '../utils/catalogFilter';
 import { optimizeImageFileToDataUrl } from '../utils/appStorage';
+import { removeBackgroundFromDataUrl } from '../utils/bgRemover';
 import MfgDateField from './MfgDateField';
 
 function makeDraftFromItem(item) {
@@ -35,6 +36,8 @@ export default function BatchEditCatalogModal({
   onClose,
   catalog,
   initialMode = 'edit',
+  autoRemoveBg = true,
+  setAutoRemoveBg,
   onSaveAll,
   onAddMultipleNew,
   showToast,
@@ -117,7 +120,8 @@ export default function BatchEditCatalogModal({
       return;
     }
     try {
-      const url = await optimizeImageFileToDataUrl(file);
+      const origUrl = await optimizeImageFileToDataUrl(file);
+      const url = autoRemoveBg ? await removeBackgroundFromDataUrl(origUrl) : origUrl;
       const nameBase = file.name.replace(/\.[^/.]+$/, '').replace(/[_]+/g, ' ').trim().toUpperCase();
       setRows((prev) =>
         prev.map((row) =>
@@ -147,7 +151,8 @@ export default function BatchEditCatalogModal({
     try {
       const created = await Promise.all(
         files.map(async (file, idx) => {
-          const url = await optimizeImageFileToDataUrl(file);
+          const origUrl = await optimizeImageFileToDataUrl(file);
+          const url = autoRemoveBg ? await removeBackgroundFromDataUrl(origUrl) : origUrl;
           const nameBase = file.name
             .replace(/\.[^/.]+$/, '')
             .replace(/[_]+/g, ' ')
@@ -304,6 +309,27 @@ export default function BatchEditCatalogModal({
           </div>
 
           <div className="catalog-modal-toolbar-actions">
+            {setAutoRemoveBg && (
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#1E40AF',
+                  cursor: 'pointer',
+                  marginRight: 4,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={autoRemoveBg}
+                  onChange={(e) => setAutoRemoveBg(e.target.checked)}
+                />
+                Auto Remove BG
+              </label>
+            )}
             <input
               ref={multiPhotoInputRef}
               type="file"

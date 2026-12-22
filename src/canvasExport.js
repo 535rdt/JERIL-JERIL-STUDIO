@@ -57,8 +57,10 @@ function drawPhotoInBox(ctx, img, box, bg, fit, zoom, rotateDeg, badgeText, acce
   ctx.rect(box.x, box.y, box.w, box.h);
   ctx.clip();
 
-  ctx.fillStyle = bg;
-  ctx.fillRect(box.x, box.y, box.w, box.h);
+  if (bg && bg !== 'transparent') {
+    ctx.fillStyle = bg;
+    ctx.fillRect(box.x, box.y, box.w, box.h);
+  }
 
   if (img) {
     const iw = img.naturalWidth || img.width || 800;
@@ -492,7 +494,7 @@ export async function drawBoxLabelOnCanvas(ctx, product, design, logicalW, logic
       ctx,
       mainImg,
       r,
-      layout.photo.bgColor && layout.photo.bgColor !== 'transparent' ? layout.photo.bgColor : cardBgColor,
+      layout.photo.bgColor && layout.photo.bgColor !== 'transparent' ? layout.photo.bgColor : 'transparent',
       product.photoFit || 'contain',
       product.photoZoom || 1,
       product.photoRotate || 0,

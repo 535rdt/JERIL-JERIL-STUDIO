@@ -6,6 +6,8 @@ export const STORAGE_KEYS = {
   SHEET_SETTINGS: 'jeril_print_sheet_settings_v1',
   SAVED_PAPER_SIZES: 'jeril_saved_paper_sizes_v1',
   ACTIVE_PRODUCT: 'jeril_active_product_v1',
+  ACTIVE_CATALOG_ID: 'jeril_active_catalog_id_v1',
+  LS_TIMESTAMPS: 'jeril_ls_timestamps_v1',
 };
 
 const IDB_NAME = 'jeril_studio_db_v1';
@@ -120,6 +122,38 @@ export async function idbSet(key, value) {
   } catch {
     return false;
   }
+}
+
+export function getLsTimestamps() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.LS_TIMESTAMPS);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function setLsTimestamp(key, ts) {
+  try {
+    const map = getLsTimestamps();
+    map[key] = ts;
+    localStorage.setItem(STORAGE_KEYS.LS_TIMESTAMPS, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export async function idbGetStamped(key) {
+  const raw = await idbGet(key);
+  if (!raw) return null;
+  if (typeof raw === 'object' && !Array.isArray(raw) && 'ts' in raw && 'value' in raw) {
+    return raw;
+  }
+  return { value: raw, ts: 0 };
+}
+
+export async function idbSetStamped(key, value, ts = Date.now()) {
+  return idbSet(key, { value, ts });
 }
 
 /**
