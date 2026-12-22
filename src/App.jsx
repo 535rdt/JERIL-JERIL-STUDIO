@@ -60,27 +60,27 @@ import {
 } from './sheetPacker';
 import { getAllTemplates, getTemplateById } from './templates/registry';
 import {
+  STORAGE_KEYS,
+  idbGet,
+  idbSet,
+  optimizeImageFileToDataUrl,
+  writeLocalStorageSafe,
+} from './utils/appStorage';
+import {
   BOX_PART_LABELS,
   DEFAULT_BOX_LAYOUT,
   TEXT_PARTS_ORDER,
   mergeBoxLayout,
 } from './templates/boxLayoutDefaults';
 
-const STORAGE_KEY_CATALOG = 'jeril_product_catalog_v1';
-const STORAGE_KEY_DESIGN = 'jeril_card_design_v1';
-const STORAGE_KEY_SAVED_DESIGNS = 'jeril_saved_designs_v1';
-const STORAGE_KEY_SHEET_BATCHES = 'jeril_print_sheet_batches_v1';
-const STORAGE_KEY_SHEET_SETTINGS = 'jeril_print_sheet_settings_v1';
-const STORAGE_KEY_SAVED_PAPER_SIZES = 'jeril_saved_paper_sizes_v1';
-
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
+const STORAGE_KEY_CATALOG = STORAGE_KEYS.CATALOG;
+const STORAGE_KEY_DESIGN = STORAGE_KEYS.DESIGN;
+const STORAGE_KEY_SAVED_DESIGNS = STORAGE_KEYS.SAVED_DESIGNS;
+const STORAGE_KEY_SHEET_BATCHES = STORAGE_KEYS.SHEET_BATCHES;
+const STORAGE_KEY_SHEET_SETTINGS = STORAGE_KEYS.SHEET_SETTINGS;
+const STORAGE_KEY_SAVED_PAPER_SIZES = STORAGE_KEYS.SAVED_PAPER_SIZES;
+const STORAGE_KEY_ACTIVE_PRODUCT = STORAGE_KEYS.ACTIVE_PRODUCT;
+const HEAVY_STORAGE_KEYS = [STORAGE_KEY_CATALOG, STORAGE_KEY_SHEET_BATCHES];
 
 function safeFileName(str) {
   return (str || 'product-card')
@@ -90,7 +90,17 @@ function safeFileName(str) {
 }
 
 export default function App() {
-  const [product, setProduct] = useState(() => createDefaultProduct());
+  const [product, setProduct] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_ACTIVE_PRODUCT);
+      if (saved) {
+        return { ...createDefaultProduct(), ...JSON.parse(saved) };
+      }
+    } catch {
+      // ignore
+    }
+    return createDefaultProduct();
+  });
   const [design, setDesign] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_DESIGN);
@@ -199,6 +209,7 @@ export default function App() {
   const [catalogSearch, setCatalogSearch] = useState('');
   const [mobileTab, setMobileTab] = useState('preview'); // 'preview' | 'details' | 'design' | 'catalog'
   const [toast, setToast] = useState('');
+  const [idbHydrated, setIdbHydrated] = useState(false);
   const fileInputRef = useRef(null);
   const secondaryFileRef = useRef(null);
 
@@ -233,10 +244,14 @@ export default function App() {
   };
 
   const handleSaveCustomDesign = (asNew = true, explicitName = '') => {
-    const rawName = (explicitName || saveDesignName || presetNameInput).trim();
+    const id = !asNew && activeSavedDesignId ? activeSavedDesignId : `des-${Date.now()}`;
+    const existingSaved =
+      !asNew && activeSavedDesignId
+        ? savedDesigns.find((d) => d.id === activeSavedDesignId)
+        : null;
+    const rawName = (explicitName || saveDesignName || existingSaved?.name || presetNameInput).trim();
     const fallbackName = `Custom Preset ${savedDesigns.length + 1} (${design.width}×${design.height} ${design.unit})`;
     const name = rawName || fallbackName;
-    const id = !asNew && activeSavedDesignId ? activeSavedDesignId : `des-${Date.now()}`;
     const entry = {
       id,
       name,
@@ -252,6 +267,19 @@ export default function App() {
       }
       return [entry, ...prev];
     });
+    if (!asNew && activeSavedDesignId) {
+      setSheetBatches((prev) =>
+        prev.map((b) =>
+          b.designSnapshot?.presetId === id || b.designSourceId === id
+            ? {
+                ...b,
+                designName: entry.name,
+                designSnapshot: JSON.parse(JSON.stringify(entry.design)),
+              }
+            : b
+        )
+      );
+    }
     setActiveSavedDesignId(id);
     setDesign((prev) => ({ ...prev, presetId: id }));
     setPresetNameInput(entry.name);
@@ -352,6 +380,19 @@ export default function App() {
       }
       return [entry, ...prev];
     });
+    if (!asNew && id) {
+      setSheetBatches((prev) =>
+        prev.map((b) =>
+          b.designSnapshot?.presetId === targetId || b.designSourceId === targetId
+            ? {
+                ...b,
+                designName: entry.name,
+                designSnapshot: JSON.parse(JSON.stringify(entry.design)),
+              }
+            : b
+        )
+      );
+    }
     setActiveSavedDesignId(targetId);
     setDesign(entry.design);
     setPresetNameInput(name);
@@ -369,44 +410,119 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Recover heavy/evicted data from IndexedDB on mount if missing from localStorage
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_DESIGN, JSON.stringify(design));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [design]);
+    let active = true;
+    (async () => {
+      const [idbCatalog, idbBatches, idbProduct, idbDesign, idbSavedDesigns] = await Promise.all([
+        idbGet(STORAGE_KEY_CATALOG),
+        idbGet(STORAGE_KEY_SHEET_BATCHES),
+        idbGet(STORAGE_KEY_ACTIVE_PRODUCT),
+        idbGet(STORAGE_KEY_DESIGN),
+        idbGet(STORAGE_KEY_SAVED_DESIGNS),
+      ]);
+      if (!active) return;
+
+      if (localStorage.getItem(STORAGE_KEY_CATALOG) === null && Array.isArray(idbCatalog)) {
+        setCatalog(idbCatalog);
+      }
+      if (localStorage.getItem(STORAGE_KEY_SHEET_BATCHES) === null && Array.isArray(idbBatches)) {
+        setSheetBatches(idbBatches);
+      }
+      if (localStorage.getItem(STORAGE_KEY_ACTIVE_PRODUCT) === null && idbProduct) {
+        setProduct((prev) => ({ ...createDefaultProduct(), ...prev, ...idbProduct }));
+      }
+      if (localStorage.getItem(STORAGE_KEY_DESIGN) === null && idbDesign) {
+        setDesign({ ...DEFAULT_DESIGN, ...idbDesign });
+      }
+      if (localStorage.getItem(STORAGE_KEY_SAVED_DESIGNS) === null && Array.isArray(idbSavedDesigns)) {
+        setSavedDesigns(idbSavedDesigns);
+      }
+      setIdbHydrated(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_SAVED_DESIGNS, JSON.stringify(savedDesigns));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [savedDesigns]);
+    if (!idbHydrated) return;
+    writeLocalStorageSafe(STORAGE_KEY_ACTIVE_PRODUCT, product, HEAVY_STORAGE_KEYS);
+    idbSet(STORAGE_KEY_ACTIVE_PRODUCT, product);
+  }, [product, idbHydrated]);
 
   useEffect(() => {
+    if (!idbHydrated) return;
+    const ok = writeLocalStorageSafe(STORAGE_KEY_DESIGN, design, HEAVY_STORAGE_KEYS);
+    idbSet(STORAGE_KEY_DESIGN, design);
+    if (!ok) {
+      showToast('Design saved locally (storage tight — clear old photos if needed)');
+    }
+    // Keep Print Sheet batches created from "Current Studio Design" synced cleanly
+    setSheetBatches((prev) => {
+      let changed = false;
+      const next = prev.map((b) => {
+        const isCurrentSource =
+          b.designSourceId === '__current__' ||
+          (!b.designSourceId && b.designName === 'Current Studio Design');
+        if (!isCurrentSource) return b;
+        const snap = b.designSnapshot || {};
+        if (
+          snap.templateId !== design.templateId ||
+          snap.width !== design.width ||
+          snap.height !== design.height ||
+          snap.unit !== design.unit
+        ) {
+          return b;
+        }
+        const nextSnap = JSON.parse(JSON.stringify(design));
+        if (JSON.stringify(snap) === JSON.stringify(nextSnap)) return b;
+        changed = true;
+        return { ...b, designSnapshot: nextSnap };
+      });
+      return changed ? next : prev;
+    });
+  }, [design, idbHydrated]);
+
+  useEffect(() => {
+    if (!idbHydrated) return;
+    const ok = writeLocalStorageSafe(STORAGE_KEY_SAVED_DESIGNS, savedDesigns, HEAVY_STORAGE_KEYS);
+    idbSet(STORAGE_KEY_SAVED_DESIGNS, savedDesigns);
+    if (!ok) {
+      showToast('Saved designs tight on storage — clear old photos if needed');
+    }
+  }, [savedDesigns, idbHydrated]);
+
+  useEffect(() => {
+    if (!idbHydrated) return;
+    idbSet(STORAGE_KEY_CATALOG, catalog);
     try {
       localStorage.setItem(STORAGE_KEY_CATALOG, JSON.stringify(catalog));
     } catch {
-      showToast('Storage full — remove old items if needed');
+      try {
+        localStorage.removeItem(STORAGE_KEY_CATALOG);
+      } catch {
+        // ignore
+      }
     }
-  }, [catalog]);
+  }, [catalog, idbHydrated]);
 
   useEffect(() => {
+    if (!idbHydrated) return;
+    idbSet(STORAGE_KEY_SHEET_BATCHES, sheetBatches);
     try {
       localStorage.setItem(STORAGE_KEY_SHEET_BATCHES, JSON.stringify(sheetBatches));
     } catch {
-      showToast('Sheet storage full — remove older items if needed');
+      try {
+        localStorage.removeItem(STORAGE_KEY_SHEET_BATCHES);
+      } catch {
+        // ignore
+      }
     }
-  }, [sheetBatches]);
+  }, [sheetBatches, idbHydrated]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_SHEET_SETTINGS, JSON.stringify(sheetSettings));
-    } catch {
-      // ignore
-    }
+    writeLocalStorageSafe(STORAGE_KEY_SHEET_SETTINGS, sheetSettings, HEAVY_STORAGE_KEYS);
   }, [sheetSettings]);
 
   // Clipboard image paste support
@@ -418,7 +534,7 @@ export default function App() {
         if (item.type.startsWith('image/')) {
           const file = item.getAsFile();
           if (file) {
-            const url = await readFileAsDataUrl(file);
+            const url = await optimizeImageFileToDataUrl(file);
             setProduct((prev) => ({ ...prev, photo: url }));
             showToast('Pasted product photo from clipboard');
             break;
@@ -436,7 +552,7 @@ export default function App() {
       return;
     }
     try {
-      const dataUrl = await readFileAsDataUrl(file);
+      const dataUrl = await optimizeImageFileToDataUrl(file);
       setProduct((prev) => ({ ...prev, photo: dataUrl, photoZoom: 1, photoRotate: 0 }));
       showToast('Product photo uploaded');
     } catch {
@@ -1245,7 +1361,7 @@ export default function App() {
                     onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (file) {
-                        const url = await readFileAsDataUrl(file);
+                        const url = await optimizeImageFileToDataUrl(file);
                         setProduct((p) => ({ ...p, secondaryPhoto: url }));
                         showToast('Added side-view inset photo');
                       }

@@ -2,16 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, ImagePlus, Layers, Plus, Search, Trash2, X } from 'lucide-react';
 import { createDefaultProduct } from '../constants';
 import { filterCatalogItems } from '../utils/catalogFilter';
+import { optimizeImageFileToDataUrl } from '../utils/appStorage';
 import MfgDateField from './MfgDateField';
-
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
 
 function makeDraftFromItem(item) {
   const defaults = createDefaultProduct();
@@ -125,7 +117,7 @@ export default function BatchEditCatalogModal({
       return;
     }
     try {
-      const url = await readFileAsDataUrl(file);
+      const url = await optimizeImageFileToDataUrl(file);
       const nameBase = file.name.replace(/\.[^/.]+$/, '').replace(/[_]+/g, ' ').trim().toUpperCase();
       setRows((prev) =>
         prev.map((row) =>
@@ -155,7 +147,7 @@ export default function BatchEditCatalogModal({
     try {
       const created = await Promise.all(
         files.map(async (file, idx) => {
-          const url = await readFileAsDataUrl(file);
+          const url = await optimizeImageFileToDataUrl(file);
           const nameBase = file.name
             .replace(/\.[^/.]+$/, '')
             .replace(/[_]+/g, ' ')

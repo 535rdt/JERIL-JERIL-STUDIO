@@ -29,6 +29,7 @@ import {
   resolvePaperSizeInches,
 } from '../sheetPacker';
 import { exportPrintSheetPdf } from '../utils/pdfExport';
+import { optimizeImageFileToDataUrl } from '../utils/appStorage';
 import { saveBlobFile } from '../utils/androidBridge';
 import { BoxLabelInner } from './BoxLabelPreview';
 import ProductCardPreview from './ProductCardPreview';
@@ -58,15 +59,6 @@ function mapCatalogItemToProductData(item, base) {
     photoZoom: item.photoZoom || 1,
     photoRotate: item.photoRotate || 0,
   };
-}
-
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
 }
 
 function PlacedSheetItem({ placed, pxPerIn, showCutLines, printMode, isSelected, onSelect }) {
@@ -230,9 +222,11 @@ export default function SheetGridStudio({
   const handleApplyDesignToAllBatches = () => {
     const snap = JSON.parse(JSON.stringify(candidateDesign));
     const nextName = activeDesignChoice?.name || 'Current Studio Design';
+    const nextSourceId = activeDesignChoice?.id || '__current__';
     setBatches((prev) =>
       prev.map((b) => ({
         ...b,
+        designSourceId: nextSourceId,
         designName: nextName,
         designSnapshot: JSON.parse(JSON.stringify(snap)),
       }))
@@ -303,6 +297,7 @@ export default function SheetGridStudio({
       const mapped = mapCatalogItemToProductData(item, draft);
       return {
         id: `batch-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        designSourceId: activeDesignChoice?.id || '__current__',
         designName: activeDesignChoice?.name || 'Saved Design',
         designSnapshot: JSON.parse(JSON.stringify(candidateDesign)),
         copies: count,
@@ -374,7 +369,7 @@ export default function SheetGridStudio({
       showToast('Please select a valid image file (PNG, JPG, WebP)');
       return;
     }
-    const url = await readFileAsDataUrl(file);
+    const url = await optimizeImageFileToDataUrl(file);
     const nameBase = file.name.replace(/\.[^/.]+$/, '').replace(/[_]+/g, ' ').trim().toUpperCase();
     setDraft((prev) => ({
       ...prev,
@@ -392,6 +387,7 @@ export default function SheetGridStudio({
     const count = Math.min(500, Math.max(1, Number(copiesInput) || 1));
     const newBatch = {
       id: `batch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      designSourceId: activeDesignChoice?.id || '__current__',
       designName: activeDesignChoice?.name || 'Saved Design',
       designSnapshot: JSON.parse(JSON.stringify(candidateDesign)),
       copies: count,
