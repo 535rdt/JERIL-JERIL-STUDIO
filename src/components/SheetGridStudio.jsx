@@ -31,6 +31,7 @@ import {
 import { exportPrintSheetPdf } from '../utils/pdfExport';
 import { optimizeImageFileToDataUrl } from '../utils/appStorage';
 import { removeBackgroundFromDataUrl } from '../utils/bgRemover';
+import { prepareProductPhotoUrl } from '../utils/photoFit';
 import { saveBlobFile } from '../utils/androidBridge';
 import { BoxLabelInner } from './BoxLabelPreview';
 import ProductCardPreview from './ProductCardPreview';
@@ -169,6 +170,8 @@ export default function SheetGridStudio({
   catalog,
   autoRemoveBg = true,
   setAutoRemoveBg,
+  autoFitPhoto = true,
+  setAutoFitPhoto,
   onPrintSheet,
   onPageMetricsResolved,
   showToast,
@@ -252,6 +255,9 @@ export default function SheetGridStudio({
 
   const [draft, setDraft] = useState(() => ({
     photo: currentProduct?.photo || '',
+    photoFit: currentProduct?.photoFit || 'contain',
+    photoZoom: currentProduct?.photoZoom || 1,
+    photoRotate: currentProduct?.photoRotate || 0,
     brandTitle: currentProduct?.brandTitle || '',
     article: '',
     colourName: '',
@@ -291,6 +297,7 @@ export default function SheetGridStudio({
     if (!item) {
       setSelectedCatalogId('');
       setCatalogDesignEntry(null);
+      setSelectedDesignId('__current__');
       return;
     }
     setSelectedCatalogId(item.id);
@@ -420,17 +427,25 @@ export default function SheetGridStudio({
       return;
     }
     const origUrl = await optimizeImageFileToDataUrl(file);
-    const url = autoRemoveBg ? await removeBackgroundFromDataUrl(origUrl) : origUrl;
+    const { url, bgRemoved, autoFitted } = await prepareProductPhotoUrl(origUrl, {
+      removeBg: autoRemoveBg,
+      autoFit: autoFitPhoto,
+    });
     const nameBase = file.name.replace(/\.[^/.]+$/, '').replace(/[_]+/g, ' ').trim().toUpperCase();
     setDraft((prev) => ({
       ...prev,
       photo: url,
+      ...(autoFitPhoto ? { photoFit: 'contain', photoZoom: 1, photoRotate: 0 } : {}),
       article: prev.article || nameBase,
     }));
     showToast(
-      autoRemoveBg && url !== origUrl
-        ? 'Photo loaded (background removed)'
-        : 'Photo loaded for sheet item'
+      bgRemoved && autoFitted
+        ? 'Photo loaded (BG removed & auto-fitted)'
+        : bgRemoved
+          ? 'Photo loaded (background removed)'
+          : autoFitPhoto
+            ? 'Photo loaded & auto-fitted'
+            : 'Photo loaded for sheet item'
     );
   };
 
@@ -780,6 +795,26 @@ export default function SheetGridStudio({
               <div className="field-label">
                 <span>Product Photo</span>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {setAutoFitPhoto && (
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: '#1E40AF',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={autoFitPhoto}
+                        onChange={(e) => setAutoFitPhoto(e.target.checked)}
+                      />
+                      Auto Fit
+                    </label>
+                  )}
                   {setAutoRemoveBg && (
                     <label
                       style={{
@@ -820,7 +855,13 @@ export default function SheetGridStudio({
                       type="button"
                       className="chip-btn"
                       onClick={() =>
-                        setDraft((d) => ({ ...d, photo: currentProduct.photo }))
+                        setDraft((d) => ({
+                          ...d,
+                          photo: currentProduct.photo,
+                          photoFit: currentProduct.photoFit || 'contain',
+                          photoZoom: currentProduct.photoZoom || 1,
+                          photoRotate: currentProduct.photoRotate || 0,
+                        }))
                       }
                     >
                       Use Studio Photo

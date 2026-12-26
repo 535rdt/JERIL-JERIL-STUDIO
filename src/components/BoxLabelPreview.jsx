@@ -219,7 +219,7 @@ export function BoxLabelInner({
           cursor: interactive ? (isDragging ? 'grabbing' : 'grab') : 'default',
           userSelect: 'none',
           touchAction: 'none',
-          zIndex: isDragging ? 30 : isSelected ? 20 : isMediaPart ? 1 : 5,
+          zIndex: isDragging ? 30 : isMediaPart ? (isSelected ? 2 : 1) : isSelected ? 20 : 5,
           outline: interactive
             ? isSelected
               ? '1.5px solid #2563EB'

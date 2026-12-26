@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -14,6 +14,7 @@ import {
   LayoutTemplate,
   Layers,
   Lock,
+  Maximize2,
   Move,
   Package,
   PenLine,
@@ -50,6 +51,11 @@ import MfgDateField from './components/MfgDateField';
 import BatchEditCatalogModal from './components/BatchEditCatalogModal';
 import DesignBuilderModal from './components/DesignBuilderModal';
 import { NumericDraftInput } from './components/CopiesStepper';
+import BrandInputWithDropdown, {
+  normalizeSavedBrandsList,
+  removeSavedBrandList,
+  upsertSavedBrandList,
+} from './components/BrandInputWithDropdown';
 import { exportProductCardPng } from './canvasExport';
 import { exportCatalogAllPdf, exportSingleCardPdf } from './utils/pdfExport';
 import { filterCatalogItems } from './utils/catalogFilter';
@@ -71,6 +77,7 @@ import {
   writeLocalStorageSafe,
 } from './utils/appStorage';
 import { removeBackgroundFromDataUrl } from './utils/bgRemover';
+import { autoFitPhotoDataUrl, prepareProductPhotoUrl } from './utils/photoFit';
 import {
   BOX_PART_LABELS,
   DEFAULT_BOX_LAYOUT,
@@ -86,7 +93,9 @@ const STORAGE_KEY_SHEET_SETTINGS = STORAGE_KEYS.SHEET_SETTINGS;
 const STORAGE_KEY_SAVED_PAPER_SIZES = STORAGE_KEYS.SAVED_PAPER_SIZES;
 const STORAGE_KEY_ACTIVE_PRODUCT = STORAGE_KEYS.ACTIVE_PRODUCT;
 const STORAGE_KEY_ACTIVE_CATALOG_ID = STORAGE_KEYS.ACTIVE_CATALOG_ID;
+const STORAGE_KEY_SAVED_BRANDS = STORAGE_KEYS.SAVED_BRANDS;
 const STORAGE_KEY_AUTO_REMOVE_BG = 'jeril_auto_remove_bg_v1';
+const STORAGE_KEY_AUTO_FIT_PHOTO = 'jeril_auto_fit_photo_v1';
 const HEAVY_STORAGE_KEYS = [STORAGE_KEY_CATALOG, STORAGE_KEY_SHEET_BATCHES];
 
 function safeFileName(str) {
@@ -182,6 +191,20 @@ export default function App() {
       return [];
     }
   });
+  const [savedBrands, setSavedBrands] = useState(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(STORAGE_KEY_SAVED_BRANDS) || '[]');
+      const cat = JSON.parse(localStorage.getItem(STORAGE_KEY_CATALOG) || '[]');
+      const actProd = JSON.parse(localStorage.getItem(STORAGE_KEY_ACTIVE_PRODUCT) || 'null');
+      return normalizeSavedBrandsList([
+        ...(Array.isArray(stored) ? stored : []),
+        actProd?.brandTitle,
+        ...(Array.isArray(cat) ? cat.map((c) => c?.brandTitle) : []),
+      ]);
+    } catch {
+      return [];
+    }
+  });
   const [activeSavedDesignId, setActiveSavedDesignId] = useState(() => {
     try {
       const savedList = JSON.parse(localStorage.getItem(STORAGE_KEY_SAVED_DESIGNS) || '[]');
@@ -227,6 +250,14 @@ export default function App() {
   const [autoRemoveBg, setAutoRemoveBg] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_AUTO_REMOVE_BG);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [autoFitPhoto, setAutoFitPhoto] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_AUTO_FIT_PHOTO);
       return saved === null ? true : saved === 'true';
     } catch {
       return true;
@@ -412,12 +443,13 @@ export default function App() {
     let active = true;
     const lsTs = getLsTimestamps();
     (async () => {
-      const [idbCatalog, idbBatches, idbProduct, idbDesign, idbSavedDesigns] = await Promise.all([
+      const [idbCatalog, idbBatches, idbProduct, idbDesign, idbSavedDesigns, idbSavedBrands] = await Promise.all([
         idbGetStamped(STORAGE_KEY_CATALOG),
         idbGetStamped(STORAGE_KEY_SHEET_BATCHES),
         idbGetStamped(STORAGE_KEY_ACTIVE_PRODUCT),
         idbGetStamped(STORAGE_KEY_DESIGN),
         idbGetStamped(STORAGE_KEY_SAVED_DESIGNS),
+        idbGetStamped(STORAGE_KEY_SAVED_BRANDS),
       ]);
       if (!active) return;
 
@@ -441,6 +473,18 @@ export default function App() {
       }
       if (shouldUseIdb(STORAGE_KEY_SAVED_DESIGNS, idbSavedDesigns) && Array.isArray(idbSavedDesigns.value)) {
         setSavedDesigns(idbSavedDesigns.value);
+      }
+      if (Array.isArray(idbSavedBrands?.value) || Array.isArray(idbCatalog?.value)) {
+        setSavedBrands((prev) =>
+          normalizeSavedBrandsList([
+            ...prev,
+            ...(Array.isArray(idbSavedBrands?.value) ? idbSavedBrands.value : []),
+            idbProduct?.value?.brandTitle,
+            ...(Array.isArray(idbCatalog?.value)
+              ? idbCatalog.value.map((c) => c?.brandTitle)
+              : []),
+          ])
+        );
       }
       setIdbHydrated(true);
     })();
@@ -494,6 +538,24 @@ export default function App() {
   useEffect(() => {
     if (!idbHydrated) return;
     const ts = Date.now();
+    const ok = writeLocalStorageSafe(STORAGE_KEY_SAVED_BRANDS, savedBrands, HEAVY_STORAGE_KEYS);
+    if (ok) setLsTimestamp(STORAGE_KEY_SAVED_BRANDS, ts);
+    idbSetStamped(STORAGE_KEY_SAVED_BRANDS, savedBrands, ts);
+  }, [savedBrands, idbHydrated]);
+
+  const registerSavedBrand = useCallback((rawBrand) => {
+    const clean = String(rawBrand || '').trim();
+    if (!clean) return;
+    setSavedBrands((prev) => upsertSavedBrandList(prev, clean));
+  }, []);
+
+  const deleteSavedBrand = useCallback((targetBrand) => {
+    setSavedBrands((prev) => removeSavedBrandList(prev, targetBrand));
+  }, []);
+
+  useEffect(() => {
+    if (!idbHydrated) return;
+    const ts = Date.now();
     idbSetStamped(STORAGE_KEY_CATALOG, catalog, ts);
     try {
       localStorage.setItem(STORAGE_KEY_CATALOG, JSON.stringify(catalog));
@@ -535,6 +597,14 @@ export default function App() {
     }
   }, [autoRemoveBg]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_AUTO_FIT_PHOTO, String(autoFitPhoto));
+    } catch {
+      // ignore
+    }
+  }, [autoFitPhoto]);
+
   // Clipboard image paste support
   useEffect(() => {
     const onPaste = async (e) => {
@@ -546,14 +616,23 @@ export default function App() {
           if (file) {
             const origUrl = await optimizeImageFileToDataUrl(file);
             setOriginalPhotoBackup(origUrl);
-            const finalUrl = autoRemoveBg
-              ? await removeBackgroundFromDataUrl(origUrl)
-              : origUrl;
-            setProduct((prev) => ({ ...prev, photo: finalUrl }));
+            const { url: finalUrl, bgRemoved, autoFitted } = await prepareProductPhotoUrl(origUrl, {
+              removeBg: autoRemoveBg,
+              autoFit: autoFitPhoto,
+            });
+            setProduct((prev) => ({
+              ...prev,
+              photo: finalUrl,
+              ...(autoFitPhoto ? { photoFit: 'contain', photoZoom: 1, photoRotate: 0 } : {}),
+            }));
             showToast(
-              autoRemoveBg && finalUrl !== origUrl
-                ? 'Pasted photo (background removed)'
-                : 'Pasted product photo from clipboard'
+              bgRemoved && autoFitted
+                ? 'Pasted photo (background removed & auto-fitted)'
+                : bgRemoved
+                  ? 'Pasted photo (background removed)'
+                  : autoFitPhoto
+                    ? 'Pasted & auto-fitted photo'
+                    : 'Pasted product photo from clipboard'
             );
             break;
           }
@@ -562,7 +641,7 @@ export default function App() {
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [autoRemoveBg]);
+  }, [autoRemoveBg, autoFitPhoto]);
 
   const handlePhotoFile = async (file) => {
     if (!file || !file.type.startsWith('image/')) {
@@ -572,14 +651,25 @@ export default function App() {
     try {
       const origUrl = await optimizeImageFileToDataUrl(file);
       setOriginalPhotoBackup(origUrl);
-      const finalUrl = autoRemoveBg
-        ? await removeBackgroundFromDataUrl(origUrl)
-        : origUrl;
-      setProduct((prev) => ({ ...prev, photo: finalUrl, photoZoom: 1, photoRotate: 0 }));
+      const { url: finalUrl, bgRemoved, autoFitted } = await prepareProductPhotoUrl(origUrl, {
+        removeBg: autoRemoveBg,
+        autoFit: autoFitPhoto,
+      });
+      setProduct((prev) => ({
+        ...prev,
+        photo: finalUrl,
+        ...(autoFitPhoto ? { photoFit: 'contain' } : {}),
+        photoZoom: 1,
+        photoRotate: 0,
+      }));
       showToast(
-        autoRemoveBg && finalUrl !== origUrl
-          ? 'Photo uploaded (background removed automatically)'
-          : 'Product photo uploaded'
+        bgRemoved && autoFitted
+          ? 'Photo uploaded (BG removed & auto-fitted)'
+          : bgRemoved
+            ? 'Photo uploaded (background removed automatically)'
+            : autoFitPhoto
+              ? 'Photo uploaded & auto-fitted to frame'
+              : 'Product photo uploaded'
       );
     } catch {
       showToast('Failed to read image file');
@@ -593,8 +683,26 @@ export default function App() {
       setOriginalPhotoBackup(product.photo);
     }
     const cleaned = await removeBackgroundFromDataUrl(sourceUrl);
-    setProduct((prev) => ({ ...prev, photo: cleaned }));
+    const finalUrl = autoFitPhoto ? await autoFitPhotoDataUrl(cleaned) : cleaned;
+    setProduct((prev) => ({
+      ...prev,
+      photo: finalUrl,
+      ...(autoFitPhoto ? { photoFit: 'contain', photoZoom: 1 } : {}),
+    }));
     showToast(cleaned !== sourceUrl ? 'Background removed' : 'Background already clean');
+  };
+
+  const handleAutoFitCurrentPhoto = async () => {
+    if (!product.photo) return;
+    const fitted = await autoFitPhotoDataUrl(product.photo);
+    setProduct((prev) => ({
+      ...prev,
+      photo: fitted,
+      photoFit: 'contain',
+      photoZoom: 1,
+      photoRotate: 0,
+    }));
+    showToast(fitted !== product.photo ? 'Auto-fitted photo to frame' : 'Fitted photo cleanly to frame');
   };
 
   const handleRestoreOriginalPhoto = () => {
@@ -804,6 +912,7 @@ export default function App() {
     if (!asNew && existingMatchedId) {
       syncProductToSheetBatches(entry);
     }
+    registerSavedBrand(entry.brandTitle);
     setProduct(entry);
     setActiveCatalogId(id);
     showToast(asNew || !existingMatchedId ? 'Added label to catalog (size & layout locked)' : 'Updated label in catalog (size & layout saved)');
@@ -827,6 +936,7 @@ export default function App() {
       };
     });
     setCatalog(normalizedRows);
+    normalizedRows.forEach((r) => registerSavedBrand(r.brandTitle));
     const byId = new Map(normalizedRows.map((item) => [item.id, item]));
     setSheetBatches((prev) => {
       let changed = false;
@@ -873,6 +983,7 @@ export default function App() {
       designSnapshot: cloneDesignSnapshot(row.designSnapshot || design),
     }));
     setCatalog((prev) => [...stampedRows, ...prev]);
+    stampedRows.forEach((r) => registerSavedBrand(r.brandTitle));
     showToast(
       `Added ${stampedRows.length} new product ${stampedRows.length === 1 ? 'label' : 'labels'} to catalog`
     );
@@ -908,6 +1019,7 @@ export default function App() {
     if (matchedId) {
       syncProductToSheetBatches(entry);
     }
+    registerSavedBrand(entry.brandTitle);
     setActiveCatalogId(null);
     setOriginalPhotoBackup('');
     setProduct({
@@ -1115,6 +1227,8 @@ export default function App() {
           catalog={catalog}
           autoRemoveBg={autoRemoveBg}
           setAutoRemoveBg={setAutoRemoveBg}
+          autoFitPhoto={autoFitPhoto}
+          setAutoFitPhoto={setAutoFitPhoto}
           onPrintSheet={() => triggerPrint()}
           onPageMetricsResolved={setResolvedSheetMetrics}
           showToast={showToast}
@@ -1397,14 +1511,18 @@ export default function App() {
               <div className="field">
                 <label className="field-label" htmlFor="brand-title-input">
                   <span>Brand Name</span>
-                  <span className="field-hint">Top-left title</span>
+                  <span className="field-hint">
+                    Top-left title{savedBrands.length > 0 ? ` • ${savedBrands.length} saved` : ''}
+                  </span>
                 </label>
-                <input
+                <BrandInputWithDropdown
                   id="brand-title-input"
-                  className="input"
-                  placeholder="Enter brand name"
+                  placeholder="Enter or select brand"
                   value={product.brandTitle || ''}
-                  onChange={(e) => setProduct((p) => ({ ...p, brandTitle: e.target.value }))}
+                  savedBrands={savedBrands}
+                  onChange={(val) => setProduct((p) => ({ ...p, brandTitle: val }))}
+                  onCommitBrand={registerSavedBrand}
+                  onDeleteBrand={deleteSavedBrand}
                 />
               </div>
             )}
@@ -1413,25 +1531,46 @@ export default function App() {
             <div className="field">
               <div className="field-label">
                 <span>Product Photo</span>
-                <label
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    fontSize: 11.5,
-                    fontWeight: 600,
-                    color: '#1E40AF',
-                    cursor: 'pointer',
-                  }}
-                  title="Automatically remove solid studio background when uploading product photos"
-                >
-                  <input
-                    type="checkbox"
-                    checked={autoRemoveBg}
-                    onChange={(e) => setAutoRemoveBg(e.target.checked)}
-                  />
-                  Auto Remove BG
-                </label>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <label
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      color: '#1E40AF',
+                      cursor: 'pointer',
+                    }}
+                    title="Automatically trim margins and fit product cleanly inside the photo box when uploading"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={autoFitPhoto}
+                      onChange={(e) => setAutoFitPhoto(e.target.checked)}
+                    />
+                    Auto Fit
+                  </label>
+                  <label
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      color: '#1E40AF',
+                      cursor: 'pointer',
+                    }}
+                    title="Automatically remove solid studio background when uploading product photos"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={autoRemoveBg}
+                      onChange={(e) => setAutoRemoveBg(e.target.checked)}
+                    />
+                    Auto Remove BG
+                  </label>
+                </div>
               </div>
               <div
                 className={`dropzone ${dragging ? 'dragging' : ''}`}
@@ -1489,7 +1628,15 @@ export default function App() {
               {/* Photo Fit / Zoom / Rotate */}
               {product.photo && (
                 <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-soft"
+                      title="Trim extra margins and center photo inside frame"
+                      onClick={handleAutoFitCurrentPhoto}
+                    >
+                      <Maximize2 size={12} /> Auto Fit
+                    </button>
                     <button
                       type="button"
                       className={`chip-btn ${product.photoFit === 'contain' ? 'active' : ''}`}
@@ -2764,6 +2911,11 @@ export default function App() {
         initialMode={batchModalMode}
         autoRemoveBg={autoRemoveBg}
         setAutoRemoveBg={setAutoRemoveBg}
+        autoFitPhoto={autoFitPhoto}
+        setAutoFitPhoto={setAutoFitPhoto}
+        savedBrands={savedBrands}
+        onCommitBrand={registerSavedBrand}
+        onDeleteBrand={deleteSavedBrand}
         onSaveAll={handleSaveBatchCatalog}
         onAddMultipleNew={handleAddNewBatchToCatalog}
         showToast={showToast}

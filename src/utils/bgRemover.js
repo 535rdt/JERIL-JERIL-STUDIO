@@ -17,7 +17,7 @@ function loadHtmlImage(src) {
   });
 }
 
-function colorDist(r1, g1, b1, r2, g2, b2) {
+export function colorDist(r1, g1, b1, r2, g2, b2) {
   const dr = r1 - r2;
   const dg = g1 - g2;
   const db = b1 - b2;
@@ -28,7 +28,7 @@ function colorDist(r1, g1, b1, r2, g2, b2) {
 /**
  * Finds the dominant background color from pixels around the 4 outer edges.
  */
-function samplePerimeterBgColor(data, w, h) {
+export function samplePerimeterBgColor(data, w, h) {
   const buckets = new Map();
   const addPixel = (x, y) => {
     const idx = (y * w + x) * 4;

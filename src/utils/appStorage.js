@@ -7,6 +7,7 @@ export const STORAGE_KEYS = {
   SAVED_PAPER_SIZES: 'jeril_saved_paper_sizes_v1',
   ACTIVE_PRODUCT: 'jeril_active_product_v1',
   ACTIVE_CATALOG_ID: 'jeril_active_catalog_id_v1',
+  SAVED_BRANDS: 'jeril_saved_brands_v1',
   LS_TIMESTAMPS: 'jeril_ls_timestamps_v1',
 };
 

@@ -3,8 +3,9 @@ import { Check, Copy, ImagePlus, Layers, Plus, Search, Trash2, X } from 'lucide-
 import { createDefaultProduct } from '../constants';
 import { filterCatalogItems } from '../utils/catalogFilter';
 import { optimizeImageFileToDataUrl } from '../utils/appStorage';
-import { removeBackgroundFromDataUrl } from '../utils/bgRemover';
+import { prepareProductPhotoUrl } from '../utils/photoFit';
 import MfgDateField from './MfgDateField';
+import BrandInputWithDropdown from './BrandInputWithDropdown';
 
 function makeDraftFromItem(item) {
   const defaults = createDefaultProduct();
@@ -38,6 +39,11 @@ export default function BatchEditCatalogModal({
   initialMode = 'edit',
   autoRemoveBg = true,
   setAutoRemoveBg,
+  autoFitPhoto = true,
+  setAutoFitPhoto,
+  savedBrands = [],
+  onCommitBrand,
+  onDeleteBrand,
   onSaveAll,
   onAddMultipleNew,
   showToast,
@@ -121,7 +127,10 @@ export default function BatchEditCatalogModal({
     }
     try {
       const origUrl = await optimizeImageFileToDataUrl(file);
-      const url = autoRemoveBg ? await removeBackgroundFromDataUrl(origUrl) : origUrl;
+      const { url } = await prepareProductPhotoUrl(origUrl, {
+        removeBg: autoRemoveBg,
+        autoFit: autoFitPhoto,
+      });
       const nameBase = file.name.replace(/\.[^/.]+$/, '').replace(/[_]+/g, ' ').trim().toUpperCase();
       setRows((prev) =>
         prev.map((row) =>
@@ -130,6 +139,7 @@ export default function BatchEditCatalogModal({
                 ...row,
                 photo: url,
                 article: row.article?.trim() ? row.article : nameBase,
+                ...(autoFitPhoto ? { photoFit: 'contain' } : {}),
                 photoZoom: 1,
                 photoRotate: 0,
                 updatedAt: Date.now(),
@@ -152,7 +162,10 @@ export default function BatchEditCatalogModal({
       const created = await Promise.all(
         files.map(async (file, idx) => {
           const origUrl = await optimizeImageFileToDataUrl(file);
-          const url = autoRemoveBg ? await removeBackgroundFromDataUrl(origUrl) : origUrl;
+          const { url } = await prepareProductPhotoUrl(origUrl, {
+            removeBg: autoRemoveBg,
+            autoFit: autoFitPhoto,
+          });
           const nameBase = file.name
             .replace(/\.[^/.]+$/, '')
             .replace(/[_]+/g, ' ')
@@ -161,6 +174,7 @@ export default function BatchEditCatalogModal({
           return {
             ...makeBlankRow(idx),
             photo: url,
+            ...(autoFitPhoto ? { photoFit: 'contain' } : {}),
             article: nameBase,
           };
         })
@@ -309,6 +323,27 @@ export default function BatchEditCatalogModal({
           </div>
 
           <div className="catalog-modal-toolbar-actions">
+            {setAutoFitPhoto && (
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#1E40AF',
+                  cursor: 'pointer',
+                  marginRight: 4,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={autoFitPhoto}
+                  onChange={(e) => setAutoFitPhoto(e.target.checked)}
+                />
+                Auto Fit
+              </label>
+            )}
             {setAutoRemoveBg && (
               <label
                 style={{
@@ -419,12 +454,14 @@ export default function BatchEditCatalogModal({
                         <label className="field-label" htmlFor={`batch-brand-${row.id}`}>
                           Brand
                         </label>
-                        <input
+                        <BrandInputWithDropdown
                           id={`batch-brand-${row.id}`}
-                          className="input"
                           placeholder="e.g. KIARA"
                           value={row.brandTitle || ''}
-                          onChange={(e) => updateRow(row.id, { brandTitle: e.target.value })}
+                          savedBrands={savedBrands}
+                          onChange={(val) => updateRow(row.id, { brandTitle: val })}
+                          onCommitBrand={onCommitBrand}
+                          onDeleteBrand={onDeleteBrand}
                         />
                       </div>
 
