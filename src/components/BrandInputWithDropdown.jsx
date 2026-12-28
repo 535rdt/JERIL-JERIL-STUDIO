@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, X } from 'lucide-react';
+import { Check, ChevronDown, Plus, X } from 'lucide-react';
 
 /**
  * Normalizes and case-insensitively deduplicates a list of saved brand names,
@@ -42,9 +42,10 @@ export function removeSavedBrandList(prevList, targetBrand) {
 }
 
 /**
- * Brand text input with an integrated dropdown menu.
- * Automatically saves typed brands on idle pause, Enter, or blur so they
- * immediately appear in the dropdown for future reuse.
+ * Brand text input with an integrated dropdown menu:
+ * - Press Enter or blur to automatically save the typed brand.
+ * - Open the dropdown to select saved brands, save the currently typed brand,
+ *   or use the "+ Add New Brand Name" option directly inside the dropdown.
  */
 export default function BrandInputWithDropdown({
   id,
@@ -59,8 +60,12 @@ export default function BrandInputWithDropdown({
 }) {
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [addingNew, setAddingNew] = useState(false);
+  const [newBrandDraft, setNewBrandDraft] = useState('');
+  const [justSaved, setJustSaved] = useState(false);
   const wrapRef = useRef(null);
-  const timerRef = useRef(null);
+  const newBrandInputRef = useRef(null);
+  const savedBadgeTimerRef = useRef(null);
 
   const normalizedBrands = useMemo(
     () => normalizeSavedBrandsList(savedBrands),
@@ -74,30 +79,33 @@ export default function BrandInputWithDropdown({
       if (wrapRef.current && !wrapRef.current.contains(e.target)) {
         setOpen(false);
         setShowAll(false);
+        setAddingNew(false);
+        setNewBrandDraft('');
       }
     };
     document.addEventListener('pointerdown', handleOutside);
     return () => document.removeEventListener('pointerdown', handleOutside);
   }, [open]);
 
-  // Auto-save typed brand after brief typing pause (>= 2 chars)
   useEffect(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
+    if (addingNew) {
+      setTimeout(() => newBrandInputRef.current?.focus(), 0);
     }
-    const clean = String(value || '').trim();
-    if (clean.length < 2 || !onCommitBrand) return undefined;
-    timerRef.current = setTimeout(() => {
-      onCommitBrand(clean);
-    }, 650);
+  }, [addingNew]);
+
+  useEffect(() => {
     return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
+      if (savedBadgeTimerRef.current) {
+        clearTimeout(savedBadgeTimerRef.current);
       }
     };
-  }, [value, onCommitBrand]);
+  }, []);
+
+  const flashSavedBadge = () => {
+    setJustSaved(true);
+    if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
+    savedBadgeTimerRef.current = setTimeout(() => setJustSaved(false), 1600);
+  };
 
   const trimmedValue = String(value || '').trim();
   const isExactSaved = normalizedBrands.some(
@@ -113,15 +121,32 @@ export default function BrandInputWithDropdown({
     return matches.length > 0 ? matches : normalizedBrands;
   }, [normalizedBrands, showAll, trimmedValue, isExactSaved]);
 
-  const commitNow = (rawVal) => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
+  const commitNow = (rawVal, showFeedback = false) => {
     const clean = String(rawVal || '').trim();
-    if (clean && onCommitBrand) {
+    if (!clean) return false;
+    if (onCommitBrand) {
       onCommitBrand(clean);
+      if (showFeedback) flashSavedBadge();
     }
+    return true;
+  };
+
+  const handleSaveNewFromMenu = () => {
+    const clean = newBrandDraft.trim();
+    if (!clean) return;
+    onChange(clean);
+    commitNow(clean, true);
+    setAddingNew(false);
+    setNewBrandDraft('');
+    setOpen(false);
+    setShowAll(false);
+  };
+
+  const closeMenu = () => {
+    setOpen(false);
+    setShowAll(false);
+    setAddingNew(false);
+    setNewBrandDraft('');
   };
 
   return (
@@ -137,42 +162,44 @@ export default function BrandInputWithDropdown({
         placeholder={placeholder}
         value={value}
         onFocus={() => {
-          if (normalizedBrands.length > 0) {
-            setShowAll(true);
-            setOpen(true);
-          }
+          setShowAll(true);
+          setOpen(true);
         }}
         onClick={() => {
-          if (normalizedBrands.length > 0) {
-            setShowAll(true);
-            setOpen(true);
-          }
+          setShowAll(true);
+          setOpen(true);
         }}
         onChange={(e) => {
           onChange(e.target.value);
           setShowAll(false);
-          if (normalizedBrands.length > 0) {
-            setOpen(true);
-          }
+          setOpen(true);
         }}
         onBlur={() => {
-          commitNow(value);
+          if (trimmedValue.length >= 2) {
+            commitNow(trimmedValue, false);
+          }
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
-            commitNow(value);
-            setOpen(false);
-            setShowAll(false);
+            e.preventDefault();
+            if (commitNow(value, true)) {
+              closeMenu();
+            }
           } else if (e.key === 'Escape') {
-            setOpen(false);
-            setShowAll(false);
-          } else if (e.key === 'ArrowDown' && !open && normalizedBrands.length > 0) {
+            closeMenu();
+          } else if (e.key === 'ArrowDown' && !open) {
             e.preventDefault();
             setShowAll(true);
             setOpen(true);
           }
         }}
       />
+
+      {justSaved && (
+        <span className="brand-combobox-saved-pill" aria-live="polite">
+          Saved
+        </span>
+      )}
 
       <button
         type="button"
@@ -181,14 +208,13 @@ export default function BrandInputWithDropdown({
         aria-expanded={open}
         title={
           normalizedBrands.length > 0
-            ? `Select from ${normalizedBrands.length} saved ${normalizedBrands.length === 1 ? 'brand' : 'brands'}`
-            : 'Saved brands appear here after typing'
+            ? `Select from ${normalizedBrands.length} saved ${normalizedBrands.length === 1 ? 'brand' : 'brands'} or add new`
+            : 'Open brand dropdown to add a new brand'
         }
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           if (open) {
-            setOpen(false);
-            setShowAll(false);
+            closeMenu();
           } else {
             setShowAll(true);
             setOpen(true);
@@ -200,11 +226,25 @@ export default function BrandInputWithDropdown({
 
       {open && (
         <div className="brand-combobox-menu" role="listbox" aria-label="Saved brands">
+          {trimmedValue && !isExactSaved && (
+            <button
+              type="button"
+              className="brand-combobox-add-btn brand-combobox-add-typed"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onChange(trimmedValue);
+                commitNow(trimmedValue, true);
+                closeMenu();
+              }}
+            >
+              <Plus size={14} />
+              <span>Save &quot;{trimmedValue}&quot;</span>
+            </button>
+          )}
+
           {visibleBrands.length === 0 ? (
             <div className="brand-combobox-empty">
-              {trimmedValue
-                ? `"${trimmedValue}" will be auto-saved as a brand`
-                : 'Type any brand name above — it saves automatically'}
+              No saved brands yet — type above and press Enter, or add below
             </div>
           ) : (
             visibleBrands.map((brand) => {
@@ -218,9 +258,8 @@ export default function BrandInputWithDropdown({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
                     onChange(brand);
-                    commitNow(brand);
-                    setOpen(false);
-                    setShowAll(false);
+                    commitNow(brand, false);
+                    closeMenu();
                   }}
                 >
                   <span className="brand-combobox-option-label">
@@ -246,6 +285,55 @@ export default function BrandInputWithDropdown({
               );
             })
           )}
+
+          <div className="brand-combobox-footer">
+            {addingNew ? (
+              <div className="brand-combobox-inline-add">
+                <input
+                  ref={newBrandInputRef}
+                  type="text"
+                  className="input input-compact"
+                  placeholder="Type new brand name..."
+                  aria-label="New brand name"
+                  value={newBrandDraft}
+                  onChange={(e) => setNewBrandDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleSaveNewFromMenu();
+                    } else if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setAddingNew(false);
+                      setNewBrandDraft('');
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={!newBrandDraft.trim()}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleSaveNewFromMenu}
+                >
+                  Save
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="brand-combobox-add-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setNewBrandDraft(trimmedValue && !isExactSaved ? trimmedValue : '');
+                  setAddingNew(true);
+                }}
+              >
+                <Plus size={14} />
+                <span>Add New Brand Name</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
